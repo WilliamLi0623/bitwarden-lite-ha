@@ -1,0 +1,39 @@
+{
+  "result": "PASS",
+  "correct": {
+    "orders": 3153150,
+    "states": 2195,
+    "states_after_takeover": 560,
+    "violations": {}
+  },
+  "mutants": {
+    "early_ack": {
+      "orders": 3153150,
+      "states": 1993,
+      "states_after_takeover": 504,
+      "violations": {
+        "acknowledged write missing from published history": 429
+      }
+    },
+    "accept_revoked": {
+      "orders": 3153150,
+      "states": 2263,
+      "states_after_takeover": 672,
+      "violations": {
+        "revoked epoch advanced the published history": 472
+      }
+    },
+    "empty_ready": {
+      "orders": 3153150,
+      "states": 2195,
+      "states_after_takeover": 560,
+      "violations": {
+        "owner became active from the wrong baseline": 560
+      }
+    }
+  },
+  "sqlite_wal": {
+    "online_backups_verified": 48,
+    "naive_copies_wrong": 48
+  }
+}

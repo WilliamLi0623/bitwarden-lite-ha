@@ -1,0 +1,55 @@
+id,priority,group,title,expected,takeover,min_rounds_per_direction,status,basis
+F01,P0,AUTO,已预留，尚未执行业务,保持旧版，清理预留,yes,10,NOT_RUN,plan
+F02,P0,AUTO,SQLite 本地提交后,未发布数据不出现在新主,yes,10,NOT_RUN,plan
+F03,P0,AUTO,生成一致快照后,旧卷不成为恢复依据,yes,10,NOT_RUN,plan
+F04,P0,AUTO,R2 只写入部分依赖,忽略孤儿对象,yes,10,NOT_RUN,plan
+F05,P0,AUTO,清单已上传，尚未发布,延迟发布在升代后被拒绝,yes,10,NOT_RUN,plan
+F06,P0,AUTO,DO 已发布，用户回包丢失,该变更必须恢复,yes,10,NOT_RUN,plan
+F07,P0,AUTO,独立客户端已持久记录 ACK,新会话与独立冷恢复都能解密读回,yes,10,NOT_RUN,plan
+F08,P0,AUTO,发布与接管交错,迟到成功只对应已发布祖先，旧主不能新发版,yes,10,NOT_RUN,plan
+F09,P0,AUTO,暂停旧主超过两倍租约再恢复,旧任期续约和发布均被拒绝,yes,3,NOT_RUN,plan
+F10,P0,AUTO,非对称网络：主可达客户端，不可达 DO,主停止接收新写入，备机接管,yes,3,NOT_RUN,derived
+F11,P0,AUTO,非对称网络：主可达 DO，不可达客户端,入口探测连续失败后有条件提前撤权,yes,3,NOT_RUN,derived
+F12,P0,MULTI,非对称网络：主可达 DO，不可达 R2,不返回成功；备机 R2 正常时接管，否则冻结,yes,3,NOT_RUN,derived
+F13,P0,AUTO,双备同时抢主,仅一个候选获胜,yes,3,NOT_RUN,plan
+F14,P0,RESUME,乱序或重复心跳,旧序号不延长租约，不复活旧任期,no,3,NOT_RUN,derived
+F15,P0,MULTI,首个候选恢复中失效,票据作废，次候选从同一冻结 head 接管,yes,3,NOT_RUN,plan
+F16,P0,MULTI,接管完成后新主立即失效,第三台从新主已发布版本接管,yes,3,NOT_RUN,plan
+F17,P0,STOP,候选轮流失败两轮,进入 BLOCKED 并告警,yes,3,NOT_RUN,derived
+F18,P0,AUTO,恢复票据超时后候选才提交 ready,旧 ready 被拒绝,yes,3,NOT_RUN,derived
+F19,P0,STOP,DO 暂时不可用,停止新写入，不自动提升,no,3,NOT_RUN,plan
+F20,P0,STOP,正式 R2 暂时不可用,停止新写入，恢复后继续,no,3,NOT_RUN,plan
+F21,P0,STOP,DO 状态缺失或回退,禁止静默初始化，等待人工复核,no,3,NOT_RUN,plan
+F22,P0,MULTI,备机缺少解密密钥,更换其他合格候选,yes,3,NOT_RUN,plan
+F23,P0,STOP,head 指向的对象缺失,进入 BLOCKED，不回退到旧包,yes,3,NOT_RUN,plan
+F24,P0,STOP,head 指向的对象损坏,校验失败并阻断，不回退到旧包,yes,3,NOT_RUN,plan
+F25,P0,RESUME,历史桶上传失败,告警，正式提交不受影响,no,3,NOT_RUN,derived
+F26,P0,AUTO,节点时钟大幅偏移,仅协调端时间裁决租约,yes,3,NOT_RUN,derived
+F27,P0,RESUME,对象回收与发布或恢复竞争,不删除可达或恢复中的对象,no,3,NOT_RUN,plan
+F28,P0,STOP,脏库后继续下一次保存,隔离脏卷，按正式 head 重建,no,3,NOT_RUN,derived
+F29,P0,RESUME,客户端中途取消或断连,记 UNKNOWN，不盲重放,no,3,NOT_RUN,derived
+F30,P0,STOP,上游报错但本地已写入,隔离脏卷,no,3,NOT_RUN,derived
+F31,P0,RESUME,并发更新同一条目,结果符合某个合法串行顺序,no,3,NOT_RUN,derived
+F32,P0,RESUME,读同步与未发布写入并发,未发布结果不可见,no,3,NOT_RUN,derived
+F33,P0,STOP,WebSocket 或推送早于发布,未发布结果不泄露,no,3,NOT_RUN,derived
+F34,P0,STOP,成功响应提前流式输出,发布前零成功字节,no,3,NOT_RUN,derived
+F35,P0,AUTO,pending 长期卡住,超时撤权升代，不只清锁,yes,3,NOT_RUN,derived
+F36,P0,STOP,节点磁盘写满,明确失败，不发布残缺快照,no,3,NOT_RUN,derived
+F37,P0,AUTO,在役租户整体消失,满足 120/180 秒并通过对账,yes,3,NOT_RUN,plan
+F38,P0,AUTO,在役租户消失后复活,旧主仅能作为备机重新加入,yes,3,NOT_RUN,plan
+F39,P0,DR,所有 OCI 租户消失,独立主机人工重建,yes,3,NOT_RUN,plan
+F40,P0,DEPLOY,部署中断后重跑,幂等续跑，不重新初始化,no,3,NOT_RUN,derived
+F41,P0,DEPLOY,重复部署已有集群,无计划外变更,no,3,NOT_RUN,derived
+F42,P0,DEPLOY,升级与 schema 迁移中断,从维护前恢复点重来，不倒退已确认数据,no,3,NOT_RUN,derived
+F43,P0,DEPLOY,平台镜像 digest 不匹配,拒绝启动该节点,no,3,NOT_RUN,derived
+F44,P0,AUTO,arm64 与 amd64 之间往返切换,两个方向均可登录解密,yes,3,NOT_RUN,derived
+F45,P0,DEPLOY,备用源站被直接访问,拒绝请求,no,3,NOT_RUN,derived
+F46,P0,DEPLOY,lab 工具指向生产资源,拒绝执行,no,3,NOT_RUN,derived
+F47,P0,DR,Cloudflare 永久失联,从独立副本以新集群身份恢复,yes,3,NOT_RUN,plan
+F48,P1,AUTO,P1 附件,附件逐个下载并比对摘要,yes,10,NOT_RUN,derived
+F49,P1,AUTO,P1 文件 Send,Send 文件可恢复,yes,10,NOT_RUN,derived
+F50,P1,AUTO,P1 组织与共享,共享条目和权限可恢复,yes,10,NOT_RUN,derived
+F51,P1,AUTO,P1 导入与批量操作,批量结果完整或明确失败,yes,10,NOT_RUN,derived
+F52,P1,AUTO,P1 后台邮件,不重复触发副作用,yes,10,NOT_RUN,derived
+F53,P1,AUTO,P1 实时推送,不早于发布送达,yes,10,NOT_RUN,derived
+F54,P0,INVALID,客户端账本中断或缺失,整轮标记 INVALID，不得算通过,no,3,NOT_RUN,plan

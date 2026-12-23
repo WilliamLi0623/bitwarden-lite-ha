@@ -1,0 +1,82 @@
+{
+  "synthetic": true,
+  "evidence_complete": true,
+  "baseline": {
+    "seq": 0,
+    "epoch": 1,
+    "manifest_hash": "m0",
+    "items": {
+      "item-0": "d-0"
+    }
+  },
+  "commits": [
+    {
+      "seq": 1,
+      "parent": "m0",
+      "manifest_hash": "m1",
+      "epoch": 1,
+      "op_id": "op-1",
+      "item_id": "item-1",
+      "digest": "d-1"
+    },
+    {
+      "seq": 2,
+      "parent": "m1",
+      "manifest_hash": "m2",
+      "epoch": 1,
+      "op_id": "op-2",
+      "item_id": "item-2",
+      "digest": "d-2"
+    },
+    {
+      "seq": 3,
+      "parent": "m2",
+      "manifest_hash": "m3",
+      "epoch": 2,
+      "op_id": "op-4",
+      "item_id": "item-4",
+      "digest": "d-4"
+    }
+  ],
+  "takeovers": [
+    {
+      "epoch": 2,
+      "frozen_seq": 2,
+      "acked_before": [
+        "op-1"
+      ]
+    }
+  ],
+  "client": [
+    {
+      "op_id": "op-1",
+      "item_id": "item-1",
+      "digest": "d-1",
+      "outcome": "ACK"
+    },
+    {
+      "op_id": "op-2",
+      "item_id": "item-2",
+      "digest": "d-2",
+      "outcome": "UNKNOWN"
+    },
+    {
+      "op_id": "op-3",
+      "item_id": "item-3",
+      "digest": "d-3",
+      "outcome": "UNKNOWN"
+    },
+    {
+      "op_id": "op-4",
+      "item_id": "item-4",
+      "digest": "d-4",
+      "outcome": "ACK"
+    }
+  ],
+  "restored": {
+    "item-0": "d-0",
+    "item-1": "d-1",
+    "item-2": "d-2",
+    "item-4": "d-4"
+  }
+}

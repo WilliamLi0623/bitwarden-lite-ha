@@ -1,0 +1,98 @@
+name: M0 cross-arch restore
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [tools/m0/**, .github/workflows/m0-cross-arch.yml]
+
+permissions:
+  contents: read
+
+env:
+  # ghcr.io/bitwarden/lite:2026.11.3, multi-arch index
+  LITE_IMAGE: ghcr.io/bitwarden/lite@sha256:6cbb03e10bf4ec85e92bc3fa39e94d9e90e8ea7cdd68e427340c67c50441e8a9
+  WORK: ${{ github.workspace }}/m0-work
+
+jobs:
+  seed:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, machine: x86_64 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, machine: aarch64 }
+    name: seed on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - name: Confirm native architecture
+        run: |
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          docker pull -q "$LITE_IMAGE"
+          test "$(docker image inspect -f '{{.Architecture}}' "$LITE_IMAGE")" = "${{ matrix.arch }}"
+      - run: bash tools/m0/lite.sh start "$WORK/config" "$WORK/backups"
+      - run: node tools/m0/client.mjs seed "$WORK/ledger.json"
+      - name: Back up with the upstream script
+        run: |
+          docker exec --user bitwarden m0-lite /backup-db.sh
+          mv "$WORK"/backups/bitwarden-lite_*.tar.gz "$WORK/backups/m0.tar.gz"
+      - name: Probe write behaviour and snapshot cost
+        run: node tools/m0/client.mjs probe "$WORK/ledger.json" "$WORK/config/vault.db" "$WORK/probe-${{ matrix.arch }}.json"
+      - if: failure()
+        run: docker logs --tail 200 m0-lite
+      # Synthetic throwaway account; expires after one day.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.arch }}
+          path: |
+            ${{ env.WORK }}/ledger.json
+            ${{ env.WORK }}/backups/m0.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-${{ matrix.arch }}
+          path: ${{ env.WORK }}/probe-${{ matrix.arch }}.json
+          if-no-files-found: error
+
+  restore:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [amd64, arm64]
+        to: [amd64, arm64]
+    name: restore ${{ matrix.from }} to ${{ matrix.to }}
+    runs-on: ${{ matrix.to == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle-${{ matrix.from }}
+          path: ${{ env.WORK }}
+      - name: Confirm native architecture
+        run: |
+          docker pull -q "$LITE_IMAGE"
+          test "$(docker image inspect -f '{{.Architecture}}' "$LITE_IMAGE")" = "${{ matrix.to }}"
+          case "$(uname -m)" in x86_64) host=amd64 ;; aarch64) host=arm64 ;; esac
+          test "$host" = "${{ matrix.to }}"
+      - name: Restore into an empty directory
+        run: bash tools/m0/lite.sh restore "$WORK/config" "$WORK/backups" m0.tar.gz --clean --yes
+      - run: bash tools/m0/lite.sh start "$WORK/config" "$WORK/backups"
+      - name: Log in from a new client and decrypt every item
+        run: node tools/m0/client.mjs verify "$WORK/ledger.json"
+      - name: Negative control, database without its key ring
+        run: |
+          bash tools/m0/lite.sh stop
+          bash tools/m0/lite.sh restore "$WORK/config-nokeys" "$WORK/backups" m0.tar.gz --db-only --clean --yes
+          bash tools/m0/lite.sh start "$WORK/config-nokeys" "$WORK/backups"
+          node tools/m0/client.mjs verify-fails "$WORK/ledger.json"
+      - if: failure()
+        run: docker logs --tail 200 m0-lite
