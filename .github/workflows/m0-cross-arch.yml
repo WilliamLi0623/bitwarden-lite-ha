@@ -43,7 +43,7 @@ jobs:
       - name: Probe write behaviour and snapshot cost
         run: node tools/m0/client.mjs probe "$WORK/ledger.json" "$WORK/config/vault.db" "$WORK/probe-${{ matrix.arch }}.json"
       - if: failure()
-        run: docker logs --tail 200 m0-lite
+        run: bash tools/m0/lite.sh logs
       # Synthetic throwaway account; expires after one day.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -95,4 +95,4 @@ jobs:
           bash tools/m0/lite.sh start "$WORK/config-nokeys" "$WORK/backups"
           node tools/m0/client.mjs verify-fails "$WORK/ledger.json"
       - if: failure()
-        run: docker logs --tail 200 m0-lite
+        run: bash tools/m0/lite.sh logs

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start or stop a throwaway Lite container for M0. Lab use only.
-#   lite.sh start CONFIG_DIR BACKUP_DIR | lite.sh stop | lite.sh restore CONFIG_DIR BACKUP_DIR ARCHIVE [flags]
+#   lite.sh start CONFIG_DIR BACKUP_DIR | lite.sh stop | lite.sh logs | lite.sh restore CONFIG_DIR BACKUP_DIR ARCHIVE [flags]
 set -euo pipefail
 : "${LITE_IMAGE:?set LITE_IMAGE to a digest-pinned image}"
 
@@ -23,11 +23,15 @@ case "$1" in
         -d '{"email":"ready@example.com"}' http://localhost:8080/identity/accounts/prelogin/password || true)
       api=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/config || true)
       if [ "$code" = 200 ] && [ "$api" = 200 ]; then echo "ready after ${SECONDS}s"; exit 0; fi
+      if docker logs m0-lite 2>&1 | grep -q 'entered FATAL state'; then break; fi
       sleep 2
     done
     echo "Lite did not become ready (identity $code, api $api)" >&2
-    docker logs --tail 80 m0-lite >&2
     exit 1 ;;
+  logs)
+    docker logs --tail 80 m0-lite
+    # Application errors go to files, not to the container's stdout.
+    docker exec m0-lite sh -c 'for f in $(find /var/log/bitwarden -name "*.log" -size +0); do echo "=== $f"; head -n 60 "$f" | cut -c1-600; done' ;;
   stop) docker rm -f m0-lite >/dev/null ;;
   restore)
     mkdir -p "$2"
