@@ -94,5 +94,7 @@ jobs:
           bash tools/m0/lite.sh restore "$WORK/config-nokeys" "$WORK/backups" m0.tar.gz --db-only --clean --yes
           bash tools/m0/lite.sh start "$WORK/config-nokeys" "$WORK/backups"
           node tools/m0/client.mjs verify-fails "$WORK/ledger.json"
+          # A bare 500 proves little: require the missing key as the cause.
+          docker exec m0-lite cat /var/log/bitwarden/identity.log | grep -m1 'was not found in the key ring'
       - if: failure()
         run: bash tools/m0/lite.sh logs

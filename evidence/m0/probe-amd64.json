@@ -1,0 +1,108 @@
+{
+  "arch": "x64",
+  "items": 2001,
+  "journal_mode": "wal",
+  "operations": [
+    {
+      "name": "idle 30s",
+      "ms": 30001,
+      "tables_written": [],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "POST /identity/accounts/prelogin/password",
+      "ms": 46,
+      "tables_written": [],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "login, new device",
+      "ms": 148,
+      "tables_written": [
+        "Event",
+        "Grant",
+        "Device",
+        "Cache"
+      ],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "GET /api/sync",
+      "ms": 2055,
+      "tables_written": [],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "GET /api/accounts/revision-date",
+      "ms": 26,
+      "tables_written": [],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "GET /api/config",
+      "ms": 6,
+      "tables_written": [],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "token refresh",
+      "ms": 49,
+      "tables_written": [
+        "Grant"
+      ],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "create item",
+      "ms": 20,
+      "tables_written": [
+        "Cipher",
+        "User"
+      ],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "update item",
+      "ms": 108,
+      "tables_written": [
+        "Cipher",
+        "User"
+      ],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "soft delete item",
+      "ms": 55,
+      "tables_written": [
+        "Cipher",
+        "User"
+      ],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "restore item",
+      "ms": 43,
+      "tables_written": [
+        "Cipher",
+        "User"
+      ],
+      "tables_written_after_response": []
+    },
+    {
+      "name": "permanently delete item",
+      "ms": 41,
+      "tables_written": [
+        "Cipher",
+        "User"
+      ],
+      "tables_written_after_response": []
+    }
+  ],
+  "snapshot": {
+    "samples": 20,
+    "raw_bytes": 2904064,
+    "gzip_bytes": 777168,
+    "backup_ms_p95": 35,
+    "gzip_ms_p95": 35
+  }
+}
