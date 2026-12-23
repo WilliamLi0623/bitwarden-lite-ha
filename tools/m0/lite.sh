@@ -7,7 +7,10 @@ set -euo pipefail
 common=(
   -e PUID="$(id -u)" -e PGID="$(id -g)"
   -e BW_DOMAIN=localhost -e BW_DB_PROVIDER=sqlite
-  -e BW_INSTALLATION_ID=00000000-0000-0000-0000-000000000000 -e BW_INSTALLATION_KEY=synthetic
+  # Not a registered installation. Lite refuses to start with an all-zero ID, and
+  # the relay is off so this made-up one is never sent to Bitwarden.
+  -e BW_INSTALLATION_ID=11111111-1111-4111-8111-111111111111 -e BW_INSTALLATION_KEY=synthetic
+  -e globalSettings__pushRelayBaseUri=
   # Lab only: returns the registration token directly instead of mailing it.
   -e globalSettings__enableEmailVerification=false
 )
