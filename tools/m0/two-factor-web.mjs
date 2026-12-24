@@ -30,7 +30,7 @@ try {
     await code.waitFor();
     await shot('code');
     await code.fill(await freshCode(ledger));
-    await page.getByRole('button', { name: /^(Continue|Log in)$/ }).first().click();
+    await page.getByRole('button', { name: 'Continue logging in' }).click();
   }
   const later = page.getByText(/add it later|skip to web app/i).first();
   const vault = page.getByText('synthetic-0-').first();
