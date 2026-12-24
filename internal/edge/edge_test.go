@@ -62,7 +62,7 @@ type cluster struct {
 func newCluster(t *testing.T) *cluster {
 	t.Helper()
 	if simulator == "" {
-		t.Skip("run npm ci in edge/coordinator first")
+		t.Skip("run npm ci in edge first")
 	}
 	t.Parallel()
 	c := &cluster{t, simulator, fmt.Sprintf("t%d", nextTenant.Add(1))}
@@ -494,10 +494,10 @@ func TestAccess(t *testing.T) {
 	if _, err := c.node("admin").Claim("x", c.head()); err == nil {
 		t.Fatal("the admin token became an owner")
 	}
-	if _, err := c.node("router").Status(); err != nil {
+	if _, err := c.node("monitor").Status(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.node("router").Claim("x", c.head()); err == nil {
+	if _, err := c.node("monitor").Claim("x", c.head()); err == nil {
 		t.Fatal("the entry token became an owner")
 	}
 	stranger, _ := New(simulator, strings.Repeat("x", 64))
@@ -517,7 +517,7 @@ func newClusterNamed(t *testing.T, c *cluster, name string) *cluster { return &c
 
 func TestHistorySurvivesRestart(t *testing.T) {
 	if simulator == "" {
-		t.Skip("run npm ci in edge/coordinator first")
+		t.Skip("run npm ci in edge first")
 	}
 	// Not parallel: starting a second simulator stalls the first one for longer
 	// than the short leases the other tests rely on.

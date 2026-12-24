@@ -22,6 +22,7 @@ import (
 var (
 	ErrHeld      = errors.New("another node holds the cluster")
 	ErrBlocked   = errors.New("cluster is blocked until a person unblocks it")
+	ErrTooSoon   = errors.New("this node was recently evicted")
 	ErrStaleHead = errors.New("head changed since it was checked")
 	ErrMissing   = errors.New("object is missing or has different content")
 	ErrNotFound  = errors.New("not found")
@@ -30,7 +31,7 @@ var (
 var failures = map[string]error{
 	"revoked": coordinator.ErrRevoked, "busy": coordinator.ErrBusy, "mismatch": coordinator.ErrMismatch,
 	"initialized": coordinator.ErrInitialized, "uninitialized": coordinator.ErrUninitialized,
-	"held": ErrHeld, "blocked": ErrBlocked, "stale_head": ErrStaleHead, "object_missing": ErrMissing,
+	"held": ErrHeld, "blocked": ErrBlocked, "stale_head": ErrStaleHead, "too_soon": ErrTooSoon, "object_missing": ErrMissing,
 	"not_found": ErrNotFound,
 }
 
@@ -160,6 +161,18 @@ func (c *Client) Status() (Status, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &s)
 	}
+	return s, err
+}
+
+// Standby reports that this node can decrypt proven, and returns the status. A
+// zero version reports that it cannot take over.
+func (c *Client) Standby(proven coordinator.Version) (Status, error) {
+	head := ""
+	if proven.Op != "" {
+		head = proven.ID()
+	}
+	var s Status
+	err := c.post("/v1/standby", map[string]string{"head": head}, &s)
 	return s, err
 }
 

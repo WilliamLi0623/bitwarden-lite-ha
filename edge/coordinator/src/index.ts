@@ -3,7 +3,7 @@ export { Cluster } from "./cluster";
 
 const STATUS: Record<Failure, number> = {
   revoked: 409, busy: 409, mismatch: 409, initialized: 409, uninitialized: 409, held: 409,
-  blocked: 409, stale_head: 409, object_missing: 409, not_found: 404,
+  blocked: 409, stale_head: 409, no_standby: 409, too_soon: 409, object_missing: 409, not_found: 404,
 };
 const MAX_BUNDLE = 90 * 1024 * 1024; // Workers accept 100 MB request bodies
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -69,8 +69,8 @@ export default {
 
     try {
       if (route === "GET /v1/status") return reply(200, { ok: true, ...(await cluster.status()) });
-      // The public entry only needs to know who is active.
-      if (node === "router") return reply(403, { ok: false, error: "forbidden" });
+      // A read-only token, for monitoring.
+      if (node === "monitor") return reply(403, { ok: false, error: "forbidden" });
 
       if (request.method === "PUT" && url.pathname === "/v1/object") {
         const query = Object.fromEntries(url.searchParams);
@@ -120,6 +120,8 @@ export default {
         return reply(403, { ok: false, error: "forbidden" });
       }
       switch (url.pathname) {
+        case "/v1/standby":
+          return reply(200, { ok: true, ...(await cluster.standby(node, text(body, "head", /^\S{0,200}$/))) });
         case "/v1/claim":
           return answer(await cluster.claim(node, text(body, "boot", TOKEN), text(body, "head", /^\S{1,200}$/)));
         case "/v1/ready":

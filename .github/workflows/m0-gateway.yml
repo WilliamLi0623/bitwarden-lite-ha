@@ -43,7 +43,7 @@ jobs:
         with: { node-version: 24 }
       - run: mkdir -p "$WORK" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab && GOBIN="$WORK" go install filippo.io/age/cmd/age@v1.4.0
       - if: matrix.backend == 'edge'
-        run: npm ci --no-audit --no-fund --prefix edge/coordinator
+        run: npm ci --no-audit --no-fund --prefix edge
       - name: Run the fault round
         env:
           BACKEND: ${{ matrix.backend }}

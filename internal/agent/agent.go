@@ -22,6 +22,7 @@ import (
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/checkpoint"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/coordinator"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/edge"
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/entry"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/gateway"
 )
 
@@ -40,7 +41,8 @@ type Config struct {
 	Recipients *checkpoint.Recipients
 	Lite       Lite
 	Upstream   *url.URL // where Lite listens
-	Listen     string   // where the gateway listens while this node is active
+	Listen     string   // where the entry reaches this node
+	EntryKey   []byte   // shared with the entry; nil accepts unsigned requests (lab only)
 	WorkDir    string   // owned by the agent; holds decrypted data while active
 	Poll       time.Duration
 	Log        *slog.Logger
@@ -48,18 +50,34 @@ type Config struct {
 
 type Agent struct {
 	Config
+	door *door
 	// The newest published bundle, still encrypted, and known to open here.
 	head   coordinator.Version
 	sealed []byte
+	// Receives once if the listener fails.
+	stopped <-chan error
 }
 
-func New(c Config) *Agent { return &Agent{Config: c} }
+func New(c Config) *Agent { return &Agent{Config: c, door: newDoor()} }
 
 // Run returns when ctx ends, after handing the cluster over if it was active.
 func (a *Agent) Run(ctx context.Context) error {
 	if err := os.MkdirAll(a.WorkDir, 0o700); err != nil {
 		return err
 	}
+	var handler http.Handler = a.door
+	if a.EntryKey != nil {
+		handler = entry.Guard{Key: a.EntryKey, Epoch: a.door.Epoch, Next: a.door}
+	}
+	listener, err := net.Listen("tcp", a.Listen)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Serve(listener) }()
+	defer server.Close()
+	a.stopped = stopped
 	for ctx.Err() == nil {
 		// Never reuse what an earlier run left behind, whoever started it.
 		if err := a.clear(); err != nil {
@@ -120,7 +138,7 @@ func (a *Agent) standby(ctx context.Context) (coordinator.Identity, error) {
 // look checks the cluster once and claims it if it is free. It returns how long
 // to wait before looking again.
 func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, time.Duration) {
-	status, err := a.Client.Status()
+	status, err := a.Client.Standby(a.head)
 	if err != nil {
 		a.Log.Warn("coordinator is unreachable", "error", err)
 		return coordinator.Identity{}, a.Poll
@@ -128,11 +146,19 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	if status.Phase == "UNINITIALIZED" {
 		return coordinator.Identity{}, a.Poll
 	}
+	before := a.head
 	// Fetch ahead of time, so a takeover does not start with a download, and
 	// never claim with a head this node cannot decrypt.
 	if err := a.qualify(ctx, status.Head); err != nil {
 		a.Log.Error("not qualified to take over", "seq", status.Head.Seq, "error", err)
+		a.head, a.sealed = coordinator.Version{}, nil
 		return coordinator.Identity{}, a.Poll
+	}
+	if status.Head != before {
+		// Let the coordinator know at once that this node has the new head.
+		if _, err := a.Client.Standby(a.head); err != nil {
+			a.Log.Warn("coordinator is unreachable", "error", err)
+		}
 	}
 	if status.Phase == "BLOCKED" {
 		a.Log.Error("cluster is blocked and needs a person")
@@ -145,6 +171,9 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	if err == nil {
 		a.Log.Warn("claimed", "epoch", id.Epoch, "seq", a.head.Seq, "after", status.Owner)
 		return id, 0
+	}
+	if errors.Is(err, edge.ErrTooSoon) {
+		return coordinator.Identity{}, a.Poll
 	}
 	a.Log.Info("claim refused", "error", err)
 	return coordinator.Identity{}, 100 * time.Millisecond
@@ -209,11 +238,6 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 	if live.State != a.head.State {
 		return false, errors.New("Lite changed the vault while starting")
 	}
-	listener, err := net.Listen("tcp", a.Listen)
-	if err != nil {
-		return false, err
-	}
-	defer listener.Close()
 	if session, err = a.Client.Open(id, a.head); err != nil {
 		return false, err
 	}
@@ -221,36 +245,30 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 		Upstream: a.Upstream, Identity: id, Coordinator: session, Source: source,
 		Store: session, Sealer: a.Recipients, Log: a.Log,
 	})
-	server := &http.Server{Handler: g, ReadHeaderTimeout: 10 * time.Second}
-	failed := make(chan error, 1)
-	go func() { failed <- server.Serve(listener) }()
+	a.door.open(id.Epoch, g)
 	a.Log.Warn("active", "epoch", id.Epoch, "seq", a.head.Seq,
 		"restore_ms", restored.Sub(started).Milliseconds(), "lite_ms", launched.Sub(restored).Milliseconds(),
 		"total_ms", time.Since(started).Milliseconds())
 
-	reason := a.watch(ctx, session, g, failed)
+	reason := a.watch(ctx, session, g)
 	// Let running requests finish: their answers may be the only evidence a
 	// client gets. Nothing new can be published once the lease is gone.
 	grace := 2 * time.Second
 	if ctx.Err() != nil {
 		grace = 40 * time.Second
 	}
-	stopCtx, stop := context.WithTimeout(context.Background(), grace)
-	defer stop()
-	if server.Shutdown(stopCtx) != nil {
-		server.Close()
-	}
+	a.door.shut(grace)
 	return true, reason
 }
 
-func (a *Agent) watch(ctx context.Context, session *edge.Session, g *gateway.Gateway, failed <-chan error) error {
+func (a *Agent) watch(ctx context.Context, session *edge.Session, g *gateway.Gateway) error {
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	for n := 1; ; n++ {
 		select {
 		case <-ctx.Done():
 			return errors.New("asked to stop")
-		case err := <-failed:
+		case err := <-a.stopped:
 			return fmt.Errorf("gateway stopped: %w", err)
 		case <-tick.C:
 		}

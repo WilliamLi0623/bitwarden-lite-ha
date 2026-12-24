@@ -1,14 +1,16 @@
-// Kills or freezes the active node again and again, and measures how long the
-// vault is unusable. Run by auto.sh.
+// Kills, freezes or cuts off the active node again and again, and measures how
+// long the vault is unusable. Run by auto.sh.
 import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { call, digest, encryptItem, load, login, newItem, readItems, save, sync } from './client.mjs';
 
-const [ledgerPath, rounds, outPath] = process.argv.slice(2);
+const [ledgerPath, kinds, outPath] = process.argv.slice(2);
 const { WORK, LAB, EDGE, LITE_IMAGE } = process.env;
 const NODES = { a: 1, b: 2, c: 3 };
-const ledger = load(ledgerPath);
+let ledger = load(ledgerPath);
 const gatewayOf = (node) => `http://127.0.0.1:${8280 + NODES[node]}`;
 const container = (node) => `bwha-lite-${node}`;
 const running = {};
@@ -19,12 +21,47 @@ function startNode(node) {
   running[node] = spawn(LAB, ['agent', '-edge', EDGE, '-token', `${WORK}/keys/${node}.token`,
     '-identity', `${WORK}/keys/${node}.key`, '-recipients', `${WORK}/keys/recipients`,
     '-config', `${WORK}/node-${node}`, '-name', container(node), '-image', LITE_IMAGE, '-env-file', `${WORK}/lite.env`,
-    '-upstream', `http://127.0.0.1:${8180 + NODES[node]}`, '-listen', `127.0.0.1:${8280 + NODES[node]}`],
+    '-upstream', `http://127.0.0.1:${8180 + NODES[node]}`, '-listen', `127.0.0.1:${8280 + NODES[node]}`, '-entry-key', `${WORK}/keys/${node}.entry`],
   { stdio: ['ignore', out, out] });
 }
+// Stands in for each node's tunnel. Cutting it leaves the node itself healthy.
+const tunnels = {};
+for (const node of Object.keys(NODES)) {
+  const tunnel = tunnels[node] = { cut: false, sockets: new Set() };
+  net.createServer((client) => {
+    if (tunnel.cut) return client.destroy();
+    const upstream = net.connect(8280 + NODES[node], '127.0.0.1');
+    for (const [from, to] of [[client, upstream], [upstream, client]]) {
+      tunnel.sockets.add(from);
+      from.pipe(to);
+      from.on('error', () => to.destroy()).on('close', () => { tunnel.sockets.delete(from); to.destroy(); });
+    }
+  }).listen(8380 + NODES[node], '127.0.0.1');
+}
+function cutTunnel(node, cut) {
+  tunnels[node].cut = cut;
+  if (cut) for (const socket of tunnels[node].sockets) socket.destroy();
+}
+function run(name, script, ...args) {
+  try {
+    const out = execFileSync(process.execPath, [new URL(script, import.meta.url).pathname, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    log(`${name}: ${out.trim().split('\n').at(-1)}`);
+  } catch (error) {
+    throw new Error(`${name} failed: ${error.stdout?.slice(-1500)} ${error.stderr?.slice(0, 800)}`);
+  }
+}
 const docker = (...args) => execFileSync('docker', args, { stdio: 'pipe' });
-const token = fs.readFileSync(`${WORK}/keys/router.token`, 'utf8').trim();
+const token = fs.readFileSync(`${WORK}/keys/monitor.token`, 'utf8').trim();
 const status = async () => (await fetch(`${EDGE}/v1/status`, { headers: { Authorization: `Bearer ${token}` } })).json();
+
+// Signs like the entry Worker, to ask an old owner directly as if the entry
+// still believed in it. Unsigned requests would be refused for the wrong reason.
+function signed(node, epoch, method, target) {
+  const key = Buffer.from(fs.readFileSync(`${WORK}/keys/${node}.entry`, 'utf8').trim(), 'hex');
+  const expires = Math.floor(Date.now() / 1000) + 60;
+  const mac = crypto.createHmac('sha256', key).update(['v1', epoch, expires, '', method, target].join('\n')).digest('hex');
+  return { 'X-Bwha-Auth': `v1;${epoch};${expires};;${mac}` };
+}
 
 async function until(what, seconds, probe) {
   const end = Date.now() + seconds * 1000;
@@ -70,18 +107,29 @@ function reconcile(seen) {
 
 const samples = [];
 let failure;
-const router = spawn(LAB, ['route', '-edge', EDGE, '-token', `${WORK}/keys/router.token`, '-listen', '127.0.0.1:8090',
-  '-origins', Object.keys(NODES).map((n) => `${n}=${gatewayOf(n)}`).join(',')], { stdio: 'inherit' });
 try {
   for (const node of Object.keys(NODES)) startNode(node);
   await until('a first owner', 120, async () => (await status()).phase === 'ACTIVE');
   reconcile(await usable(Date.now() + 60000));
   log('first owner is serving');
 
-  for (let round = 1; round <= Number(rounds); round++) {
+  // The unmodified official clients, through the entry Worker and the gateway.
+  save(ledgerPath, ledger);
+  const tls = spawn(LAB, ['tls', '-upstream', 'http://127.0.0.1:8090', '-listen', '127.0.0.1:8443',
+    '-cert', `${WORK}/tls.crt`, '-key', `${WORK}/tls.key`], { stdio: 'ignore' });
+  try {
+    await sleep(1000);
+    run('official CLI', './official-cli.mjs', 'full', ledgerPath);
+    if (process.arch === 'x64') run('official web', './official-web.mjs', ledgerPath, `${WORK}/shots`);
+  } finally {
+    tls.kill('SIGKILL');
+  }
+  ledger = load(ledgerPath);
+
+  for (const [index, kind] of kinds.split(',').entries()) {
+    const round = index + 1;
     const before = await status();
     const old = before.owner;
-    const freeze = round % 2 === 0;
     const session = await login(ledger);
     const { userKey } = await sync(session);
     const last = newItem(`round-${round}`);
@@ -89,7 +137,9 @@ try {
     await call('POST', '/api/ciphers', { token: session.token, body: encryptItem(last, userKey) });
     ledger.acknowledged[last.name] = digest(last);
 
-    if (freeze) {
+    if (kind === 'unreachable') {
+      cutTunnel(old, true);
+    } else if (kind === 'freeze') {
       running[old].kill('SIGSTOP');
       docker('pause', container(old));
     } else {
@@ -101,11 +151,12 @@ try {
       fs.rmSync(`${WORK}/node-${old}`, { recursive: true, force: true });
     }
     const started = performance.now();
-    let claimed, active;
+    let claimed, active, evicted = false;
     const watch = (async () => {
       while (!active) {
         const now = await status().catch(() => undefined);
         const at = performance.now() - started;
+        evicted ||= now?.phase === 'EVICTED';
         if (now?.epoch > before.epoch) claimed ??= at;
         if (now?.epoch > before.epoch && now.phase === 'ACTIVE') active = at;
         if (at > 200000) return;
@@ -119,19 +170,26 @@ try {
     const after = await status();
     if (after.owner === old) throw new Error('the lost node became active again');
     const seconds = (ms) => Math.round(ms / 100) / 10;
-    samples.push({ kind: freeze ? 'freeze' : 'kill', from: old, to: after.owner,
+    samples.push({ kind, evicted, from: old, to: after.owner,
       claimed_s: seconds(claimed), active_s: seconds(active), usable_s: seconds(total) });
     log(`round ${round} ${JSON.stringify(samples.at(-1))}`);
 
-    if (freeze) {
+    if (kind === 'unreachable') {
+      if (!evicted) throw new Error('the unreachable owner was not evicted');
+      await until('the old node to drop its vault', 30, async () => !fs.readdirSync(`${WORK}/node-${old}`).length);
+      cutTunnel(old, false);
+      log(`round ${round} the unreachable node went back to standby`);
+    } else if (kind === 'freeze') {
       // Frozen for longer than two leases, then it wakes up still believing it is active.
       await sleep(Math.max(0, 65000 - (performance.now() - started)));
       const seq = (await status()).head.seq;
       docker('unpause', container(old));
       running[old].kill('SIGCONT');
       for (let i = 0; i < 20; i++) {
-        const reply = await fetch(`${gatewayOf(old)}/api/ciphers`, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }).catch(() => undefined);
-        if (reply && reply.status < 500) throw new Error(`the frozen node answered ${reply.status} after waking up`);
+        const reply = await fetch(`${gatewayOf(old)}/api/ciphers`, { method: 'POST', body: '{}',
+          headers: { 'Content-Type': 'application/json', ...signed(old, before.epoch, 'POST', '/api/ciphers') } }).catch(() => undefined);
+        // Lite itself would answer 401 here, so anything but 503 means it was reached.
+        if (reply && reply.status !== 503) throw new Error(`the frozen node answered ${reply.status} after waking up`);
         await sleep(100);
       }
       const now = await status();
@@ -156,7 +214,6 @@ try {
 } finally {
   save(ledgerPath, ledger);
   fs.writeFileSync(outPath, JSON.stringify({ arch: process.arch, items: Object.keys(ledger.acknowledged).length, samples }, null, 2) + '\n');
-  router.kill('SIGKILL');
   for (const node of Object.keys(NODES)) {
     running[node]?.kill('SIGKILL');
     try { docker('rm', '-f', '-v', container(node)); } catch {}
@@ -164,3 +221,4 @@ try {
 }
 if (failure) throw failure;
 console.log('PASS automatic takeover');
+process.exit(0); // the tunnels would keep this process alive

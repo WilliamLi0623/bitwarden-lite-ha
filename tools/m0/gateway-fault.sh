@@ -24,8 +24,8 @@ if [ "${BACKEND:-files}" = edge ]; then
     tokens+="\"lab/$node\":\"$(tr -d '\n' <"$WORK/keys/$node.token" | sha256sum | cut -d' ' -f1)\","
   done
   echo "NODE_TOKENS='{${tokens%,}}'" >"$WORK/keys/tokens.env"
-  LAB_DETACHED=1 node "$here/../../edge/coordinator/lab.mjs" --port 8788 --state "$WORK/cloud" \
-    --tokens "$WORK/keys/tokens.env" --lease 6000 >"$WORK/simulator.log" 2>&1 &
+  LAB_DETACHED=1 node "$here/../../edge/lab.mjs" --port 8788 --state "$WORK/cloud" \
+    --secrets "$WORK/keys/tokens.env" --lease 6000 >"$WORK/simulator.log" 2>&1 &
   simulator=$!
   for _ in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:8788/v1/status && break; sleep 0.3; done
   at() { echo -edge http://127.0.0.1:8788 -token "$WORK/keys/$1.token" -claim "$WORK/$1.claim"; }

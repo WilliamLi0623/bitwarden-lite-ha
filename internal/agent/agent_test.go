@@ -129,7 +129,7 @@ type cluster struct {
 func newCluster(t *testing.T) *cluster {
 	t.Helper()
 	if simulator == "" {
-		t.Skip("needs sqlite3 and npm ci in edge/coordinator")
+		t.Skip("needs sqlite3 and npm ci in edge")
 	}
 	t.Parallel()
 	key, _ := age.GenerateHybridIdentity()
@@ -179,7 +179,7 @@ func (c *cluster) client(node, base string) *edge.Client {
 
 func (c *cluster) status() edge.Status {
 	c.t.Helper()
-	s, err := c.client("router", simulator).Status()
+	s, err := c.client("monitor", simulator).Status()
 	if err != nil {
 		c.t.Fatal(err)
 	}

@@ -1,0 +1,13 @@
+{
+  "name": "bwha-edge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node lab.mjs",
+    "check": "wrangler types coordinator/worker-configuration.d.ts --config coordinator/wrangler.jsonc --include-runtime && tsc --noEmit --project coordinator && wrangler types entry/worker-configuration.d.ts --config entry/wrangler.jsonc --include-runtime && tsc --noEmit --project entry"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "wrangler": "4.172.1"
+  }
+}

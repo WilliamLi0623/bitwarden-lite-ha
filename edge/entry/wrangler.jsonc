@@ -1,0 +1,19 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "bwha-entry",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // The public domain is attached at deployment, never by default.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Only the history's owner is visible here: no bundles and no node tokens.
+  "durable_objects": {
+    "bindings": [{ "name": "CLUSTER", "class_name": "Cluster", "script_name": "bwha-coordinator" }]
+  },
+  "vars": {
+    "CLUSTER_NAME": "lab",
+    "ORIGINS": "{}" // {"a": "https://a-origin.example.com", ...}, one tunnel per node
+  }
+  // Secret ORIGIN_KEYS: {"a": "<64 hex>", ...}, one key per node
+  // Secret ACCESS, optional: {"id": "...", "secret": "..."} for Cloudflare Access
+}

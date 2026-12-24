@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import type { EntryApi, Route } from "./api";
 
-export type Phase = "UNINITIALIZED" | "VACANT" | "RECOVERING" | "ACTIVE" | "BLOCKED";
+export type Phase = "UNINITIALIZED" | "VACANT" | "RECOVERING" | "ACTIVE" | "EVICTED" | "BLOCKED";
 
 /** One process start within one epoch. */
 export interface Identity { node: string; epoch: number; boot: string }
@@ -13,9 +14,14 @@ export interface Version {
 
 export type Failure =
   | "revoked" | "busy" | "mismatch" | "initialized" | "uninitialized"
-  | "held" | "blocked" | "stale_head" | "object_missing" | "not_found";
+  | "held" | "no_standby" | "too_soon" | "blocked" | "stale_head" | "object_missing" | "not_found";
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; error: Failure; detail?: string };
+
+/** An evicted node may not claim for this long, nor may another be evicted. */
+const EVICTION_PAUSE_MS = 5 * 60_000;
+/** Standbys check in every 10 seconds by default. */
+const STANDBY_FRESH_MS = 25_000;
 
 const no = (error: Failure, detail?: string) => ({ ok: false, error, detail }) as const;
 
@@ -37,8 +43,10 @@ export const objectKey = (epoch: number, op: string) => `epoch-${epoch}/${op}`;
  * from state read in that same transaction. Network calls stay outside, and
  * whatever they returned is checked again.
  */
-export class Cluster extends DurableObject<Env> {
+export class Cluster extends DurableObject<Env> implements EntryApi {
   private readonly sql: SqlStorage;
+  // Kept in memory only: after a restart it fills up again within one poll.
+  private readonly standbys = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -56,6 +64,7 @@ export class Cluster extends DurableObject<Env> {
         seq INTEGER PRIMARY KEY, epoch INTEGER NOT NULL, op TEXT NOT NULL UNIQUE,
         parent TEXT NOT NULL UNIQUE, key TEXT NOT NULL UNIQUE,
         bundle TEXT NOT NULL, state TEXT NOT NULL, keys TEXT NOT NULL)`);
+      this.sql.exec("CREATE TABLE IF NOT EXISTS eviction (epoch INTEGER PRIMARY KEY, node TEXT NOT NULL, at INTEGER NOT NULL)");
     });
   }
 
@@ -100,6 +109,50 @@ export class Cluster extends DurableObject<Env> {
     };
   }
 
+  private lastEviction() {
+    return this.sql.exec<{ epoch: number; node: string; at: number }>(
+      "SELECT * FROM eviction ORDER BY epoch DESC LIMIT 1").toArray()[0];
+  }
+
+  /** A standby reports that it can decrypt `proven`, and learns the status. */
+  async standby(node: string, proven: string) {
+    const c = this.row();
+    if (c && proven === versionId(this.head(c))) this.standbys.set(node, Date.now());
+    else this.standbys.delete(node);
+    return this.status();
+  }
+
+  /** What the public entry needs to route a request. */
+  async route(): Promise<Route> {
+    const c = this.row();
+    const now = Date.now();
+    const live = c?.phase === "ACTIVE" && now < c.lease_until;
+    return {
+      owner: live ? c.owner_node : null, epoch: c?.epoch ?? 0,
+      standbys: [...this.standbys].filter(([node, seen]) => now - seen < STANDBY_FRESH_MS && node !== c?.owner_node).map(([node]) => node),
+    };
+  }
+
+  /**
+   * Ends a lease that is still being renewed, because clients cannot reach its
+   * owner. The owner loses its authority now. Others may claim only once it has
+   * also stopped trusting its last renewal, which takes a third of a lease.
+   */
+  async evict(epoch: number, reachable: string[]): Promise<Result<{}>> {
+    const wait = Math.ceil(this.setting("LEASE_MS") / 3);
+    return this.ctx.storage.transactionSync(() => {
+      const c = this.row(), now = Date.now();
+      if (!c || c.phase !== "ACTIVE" || c.epoch !== epoch || now >= c.lease_until) return no("revoked");
+      const ready = reachable.some((node) => node !== c.owner_node && now - (this.standbys.get(node) ?? 0) < STANDBY_FRESH_MS);
+      if (!ready) return no("no_standby");
+      const last = this.lastEviction();
+      if (last && now - last.at < EVICTION_PAUSE_MS) return no("too_soon");
+      this.sql.exec("INSERT INTO eviction VALUES (?, ?, ?)", epoch, c.owner_node, now);
+      this.sql.exec("UPDATE cluster SET phase = 'EVICTED', lease_until = ?", now + wait);
+      return { ok: true };
+    });
+  }
+
   /** Creates the first version, once. Lost state is never replaced silently. */
   async init(name: string, first: Version): Promise<Result<{ head: Version }>> {
     const object = await this.stored(name, first);
@@ -124,11 +177,13 @@ export class Cluster extends DurableObject<Env> {
       if (!c) return no("uninitialized");
       if (c.phase === "BLOCKED") return no("blocked");
       const now = Date.now();
-      if (c.phase === "ACTIVE" && now < c.lease_until) return no("held", `${c.lease_until - now}`);
+      if ((c.phase === "ACTIVE" || c.phase === "EVICTED") && now < c.lease_until) return no("held", `${c.lease_until - now}`);
       if (c.phase === "RECOVERING" && now < c.ticket_until && c.owner_node === node && c.owner_boot === boot) {
         return { ok: true, epoch: c.epoch, head: this.head(c), ticket_ms: c.ticket_until - now }; // answer was lost
       }
       if (c.phase === "RECOVERING" && now < c.ticket_until) return no("held", `${c.ticket_until - now}`);
+      const last = this.lastEviction();
+      if (last?.node === node && now - last.at < EVICTION_PAUSE_MS) return no("too_soon", `${last.at + EVICTION_PAUSE_MS - now}`);
       const failed = c.phase === "RECOVERING" ? c.failed_claims + 1 : 0;
       if (failed >= limit) {
         this.sql.exec("UPDATE cluster SET phase = 'BLOCKED', failed_claims = ?, pending_op = NULL", failed);
@@ -179,7 +234,8 @@ export class Cluster extends DurableObject<Env> {
     return this.ctx.storage.transactionSync(() => {
       const c = this.row();
       if (!c || c.epoch !== id.epoch || c.owner_node !== id.node || c.owner_boot !== id.boot) return no("revoked");
-      this.sql.exec("UPDATE cluster SET lease_until = 0, ticket_until = 0");
+      // An evicted owner still has to wait: other requests may be in flight.
+      if (c.phase !== "EVICTED") this.sql.exec("UPDATE cluster SET lease_until = 0, ticket_until = 0");
       return { ok: true };
     });
   }

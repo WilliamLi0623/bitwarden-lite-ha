@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -104,6 +105,13 @@ func New(c Config) *Gateway {
 // never clears: the only way out is a restart from the published head.
 func (g *Gateway) Quarantined() bool { return g.dirty.Load() }
 
+type clientIP struct{}
+
+// WithClientIP records an address that the entry vouched for.
+func WithClientIP(ctx context.Context, ip netip.Addr) context.Context {
+	return context.WithValue(ctx, clientIP{}, ip)
+}
+
 type response struct {
 	status int
 	header http.Header
@@ -119,12 +127,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	class, name := Classify(r)
 	if class == Deny {
 		// Never 401 or 403: official clients sign the user out on either.
-		fail(w, http.StatusNotFound, "This operation is not enabled.")
+		Fail(w, http.StatusNotFound, "This operation is not enabled.")
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	if err != nil {
-		fail(w, http.StatusBadRequest, "The request could not be read.")
+		Fail(w, http.StatusBadRequest, "The request could not be read.")
 		return
 	}
 
@@ -139,10 +147,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, errUnknown):
-		fail(w, http.StatusGatewayTimeout, "The outcome is unknown. Sync before trying again.")
+		Fail(w, http.StatusGatewayTimeout, "The outcome is unknown. Sync before trying again.")
 	case err != nil:
 		w.Header().Set("Retry-After", "5")
-		fail(w, http.StatusServiceUnavailable, "The vault is temporarily unavailable.")
+		Fail(w, http.StatusServiceUnavailable, "The vault is temporarily unavailable.")
 	default:
 		for key, values := range out.header {
 			w.Header()[key] = values
@@ -152,8 +160,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fail answers in the error format that Bitwarden clients display.
-func fail(w http.ResponseWriter, status int, message string) {
+// Fail answers in the error format that Bitwarden clients display.
+func Fail(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -396,6 +404,9 @@ func (g *Gateway) forward(ctx context.Context, r *http.Request, body []byte) (*r
 		return nil, err
 	}
 	request.Header, request.Host = clean(r.Header), r.Host
+	if ip, ok := r.Context().Value(clientIP{}).(netip.Addr); ok {
+		request.Header.Set("X-Forwarded-For", ip.String())
+	}
 	reply, err := g.transport.RoundTrip(request)
 	if err != nil {
 		return nil, err

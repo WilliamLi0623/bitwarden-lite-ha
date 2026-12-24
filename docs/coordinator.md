@@ -58,6 +58,6 @@
 需要 Node.js 22.19 以上，不需要 Cloudflare 账号。在仓库根目录运行：
 
 ```bash
-npm ci --prefix edge/coordinator
+npm ci --prefix edge
 go test ./internal/edge
 ```

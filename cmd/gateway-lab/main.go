@@ -27,6 +27,7 @@ import (
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/agent"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/checkpoint"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/coordinator"
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/entry"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/gateway"
 )
 
@@ -37,7 +38,6 @@ const usage = `usage: gateway-lab COMMAND [flags]
   compare  fail unless the live vault equals the published head
   rekey    re-encrypt the published head for a new set of recipients
   agent    run a node that takes over by itself (needs -edge)
-  route    send clients to whichever node is active (needs -edge)
   fetch    save the published head, still encrypted, to -out
   keygen   write a private key and add its public key to -recipients
   tls      terminate HTTPS in front of -upstream and log request shapes
@@ -64,7 +64,7 @@ func main() {
 	tokenPath := flags.String("token", "", "edge: file holding this node's token")
 	claimPath := flags.String("claim", "", "edge: file that carries a claim from recover to serve")
 	out := flags.String("out", "", "fetch: target file")
-	origins := flags.String("origins", "", "route: NODE=URL,... of the gateways")
+	entryKey := flags.String("entry-key", "", "agent: file with the key shared with the entry")
 	name := flags.String("name", "", "agent: container name")
 	image := flags.String("image", "", "agent: Lite image pinned by digest")
 	envFile := flags.String("env-file", "", "agent: Lite settings")
@@ -84,7 +84,7 @@ func main() {
 	if (*remoteDir == "") == (*edgeURL == "") {
 		log.Fatal("exactly one of -remote and -edge is required")
 	}
-	if *config == "" && !slices.Contains([]string{"rekey", "fetch", "route"}, os.Args[1]) {
+	if *config == "" && !slices.Contains([]string{"rekey", "fetch"}, os.Args[1]) {
 		log.Fatal("-config is required")
 	}
 	statePath := filepath.Join(*remoteDir, "coordinator.json")
@@ -214,20 +214,19 @@ func main() {
 		requireLoopback(target.Host)
 		port, err := strconv.Atoi(target.Port())
 		check(err)
+		requirePrivate(*entryKey)
+		text, err := os.ReadFile(*entryKey)
+		check(err)
+		secret, err := entry.ParseKey(string(text))
+		check(err)
 		stop, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		check(agent.New(agent.Config{
 			Client: cloud.Client, Identities: loadIdentities(*identityPath), Recipients: loadRecipients(*recipientsPath),
 			Lite:     agent.Docker{Name: *name, Image: *image, Port: port, EnvFile: *envFile},
-			Upstream: target, Listen: *listen, WorkDir: *config, Poll: *poll,
+			Upstream: target, Listen: *listen, WorkDir: *config, Poll: *poll, EntryKey: secret,
 			Log: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
 		}).Run(stop))
-
-	case "route":
-		requireLoopback(*listen)
-		entry := &router{status: cloud.Status, origins: parseOrigins(*origins)}
-		server := &http.Server{Addr: *listen, Handler: entry, ReadHeaderTimeout: 10 * time.Second}
-		log.Fatal(server.ListenAndServe())
 
 	case "fetch":
 		from := published()
