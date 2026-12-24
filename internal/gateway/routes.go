@@ -44,6 +44,15 @@ var routes = []route{
 	// Clients report a missing key ID right after sign-in; the CLI fails without it.
 	{"POST", "/api/accounts/key-management/user-key-id", Write},
 
+	// Two-step login with an authenticator app. Other methods need outside
+	// services. The two lookups verify the password, so treat them as writes:
+	// if nothing changed, nothing is published.
+	{"GET", "/api/two-factor", Read},
+	{"POST", "/api/two-factor/get-authenticator", Write},
+	{"POST", "/api/two-factor/get-recover", Write},
+	{"PUT", "/api/two-factor/authenticator", Write},
+	{"DELETE", "/api/two-factor/authenticator", Write},
+
 	{"GET", "/api/folders", Read},
 	{"GET", "/api/folders/*", Read},
 	{"POST", "/api/folders", Write},

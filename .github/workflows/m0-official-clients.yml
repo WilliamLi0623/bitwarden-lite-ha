@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [direct, gateway]
+        mode: [direct, gateway, two-factor]
     name: ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -38,7 +38,10 @@ jobs:
           npm install --silent --no-audit --no-fund --prefix "$WORK/node" @bitwarden/cli@2026.11.2 playwright-core@1.66.1
           echo "BW=$WORK/node/node_modules/.bin/bw" >> "$GITHUB_ENV"
           google-chrome --version
-      - run: bash tools/m0/official-clients.sh ${{ matrix.mode }}
+      - if: matrix.mode != 'two-factor'
+        run: bash tools/m0/official-clients.sh ${{ matrix.mode }}
+      - if: matrix.mode == 'two-factor'
+        run: bash tools/m0/two-factor.sh
       - name: Summarize requests
         if: always()
         run: |

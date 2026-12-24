@@ -386,6 +386,8 @@ func TestClassify(t *testing.T) {
 		{"DELETE", "/api/folders", Deny}, {"DELETE", "/api/folders/all", Deny},
 		{"GET", "/icons/localhost/icon.png", Deny}, {"GET", "/icons/example.com:80/icon.png", Deny},
 		{"GET", "/icons/config", Deny}, {"POST", "/icons/example.com/icon.png", Deny},
+		{"PUT", "/api/two-factor/authenticator", Write}, {"POST", "/api/two-factor/get-recover", Write},
+		{"PUT", "/api/two-factor/email", Deny}, {"PUT", "/api/two-factor/duo", Deny},
 		// Unlisted, bulk, or outside v1.
 		{"DELETE", "/api/ciphers", Deny}, {"POST", "/api/ciphers/purge", Deny},
 		{"POST", "/api/ciphers/bulk-shared-folders", Deny}, {"POST", id + "/share", Deny},

@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 const BASE = process.env.LITE_URL ?? 'http://localhost:8080';
 if (!['localhost', '127.0.0.1'].includes(new URL(BASE).hostname)) {
@@ -341,7 +342,11 @@ async function probe(path, dbPath, outPath) {
   console.log(JSON.stringify(report, null, 2));
 }
 
+export { HttpError, call, digest, load, login, masterKeys, save, sync };
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
 const [command, ...args] = process.argv.slice(2);
 const commands = { seed, verify, 'verify-fails': verifyFails, probe, attempt, crud, bench };
 if (!commands[command]) throw new Error(`unknown command ${command}`);
 await commands[command](...args);
+}
