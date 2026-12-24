@@ -7,8 +7,8 @@
 | 问题 | 状态 | 说明 |
 |---|---|---|
 | 1. 官方镜像能否跨架构从空目录恢复并解密 | 合成数据通过 | 四个方向各 2,001 条全部解密，见 [证据](../evidence/m0/README.md)。未测官方客户端、两步登录和 OCI 实机 |
-| 2. 网关能否控制所有受保护写入 | 进行中 | 静态盘点见 [upstream-writers.md](upstream-writers.md)。网关原型在合成客户端上成立，见 [gateway-prototype.md](gateway-prototype.md)。未测官方客户端，后台任务仍绕过网关 |
-| 3. 逐次完整快照的成本是否可接受 | 进行中 | 本地部分很低：2,001 条 gzip 后约 0.78 MB，备份和压缩 p95 合计不到 0.1 秒。模拟 10 Mbit/s 上行时，保存 p95 为 0.77 秒。未测真实 R2 和官方客户端超时 |
+| 2. 网关能否控制所有受保护写入 | 进行中 | 静态盘点见 [upstream-writers.md](upstream-writers.md)。网关原型对合成客户端、官方命令行和网页端成立，见 [gateway-prototype.md](gateway-prototype.md) 和 [official-clients.md](official-clients.md)。未测浏览器扩展、桌面端、Android 和两步登录，后台任务仍绕过网关 |
+| 3. 逐次完整快照的成本是否可接受 | 进行中 | 本地部分很低：2,001 条 gzip 后约 0.78 MB，备份和压缩 p95 合计不到 0.1 秒。模拟 10 Mbit/s 上行时，保存 p95 不到 1 秒。官方命令行能等待 10 秒的保存。未测真实 R2 |
 
 ## 已知问题
 

@@ -6,6 +6,7 @@
 |---|---|
 | `lite.sh` | 启动、停止和恢复一次性 Lite 容器 |
 | `client.mjs` | 注册、写入、解密核对，并探测每个请求写了哪些表 |
+| `official-clients.sh`、`official-cli.mjs`、`official-web.mjs` | 用官方命令行和网页端走一遍网关，并与直连对照 |
 | `gateway-fault.sh` | 经网关写入，在指定步骤杀掉旧主并删除其磁盘，恢复后逐条比对 |
 
 工作流 `m0-cross-arch.yml` 的步骤：
