@@ -78,9 +78,12 @@ if (phase === 'full') {
   bw(['edit', 'folder', made.id], folder('cli-renamed'));
   const spare = JSON.parse(bw(['create', 'folder'], folder('cli-removed')));
   bw(['delete', 'folder', spare.id]);
-  Object.assign(item, { folderId: made.id, favorite: true });
-  item.login.uris = [{ match: null, uri: 'https://bitwarden.com' }]; // the web vault asks for its icon
-  bw(['edit', 'item', item.id], { input: encode(item) });
+  // Lite refuses edits based on an old revision, so start from the current item.
+  bw(['sync', '--force']);
+  const current = JSON.parse(bw(['get', 'item', item.id]));
+  Object.assign(current, { folderId: made.id, favorite: true });
+  current.login.uris = [{ match: null, uri: 'https://bitwarden.com' }]; // the web vault asks for its icon
+  bw(['edit', 'item', item.id], { input: encode(current) });
   ledger.organized = { item: item.id, folder: made.id };
   organized();
   bw(['sync', '--force']);
