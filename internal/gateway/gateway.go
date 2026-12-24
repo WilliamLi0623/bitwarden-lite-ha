@@ -24,6 +24,7 @@ const (
 	maxRequest  = 1 << 20
 	maxResponse = 64 << 20
 	readers     = 16
+	maxFree     = 32
 	maxQueue    = 64
 )
 
@@ -64,6 +65,7 @@ type Gateway struct {
 	transport http.RoundTripper
 	writer    chan struct{} // held by the single writer
 	slots     chan struct{} // one per reader; a writer takes them all
+	free      chan struct{} // bounds requests that never touch the vault
 	queued    atomic.Int64
 	dirty     atomic.Bool
 }
@@ -87,6 +89,7 @@ func New(c Config) *Gateway {
 		transport: &http.Transport{DisableCompression: true, MaxIdleConnsPerHost: readers},
 		writer:    make(chan struct{}, 1),
 		slots:     make(chan struct{}, readers),
+		free:      make(chan struct{}, maxFree),
 	}
 }
 
@@ -119,9 +122,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var out *response
-	if class == Read {
+	switch class {
+	case Free:
+		out, err = g.passThrough(r, body)
+	case Read:
 		out, err = g.read(r, body, name)
-	} else {
+	default:
 		out, err = g.write(r, body, name)
 	}
 	switch {
@@ -181,6 +187,26 @@ func (g *Gateway) enqueue(ctx context.Context) (context.Context, func(), error) 
 	}
 	wait, cancel := context.WithTimeout(ctx, g.WaitTimeout)
 	return wait, func() { cancel(); g.queued.Add(-1) }, nil
+}
+
+// passThrough serves files and icons. It still stops when this node is revoked.
+func (g *Gateway) passThrough(r *http.Request, body []byte) (*response, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), g.WaitTimeout)
+	defer cancel()
+	select {
+	case g.free <- struct{}{}:
+		defer func() { <-g.free }()
+	case <-ctx.Done():
+		return nil, errUnavailable
+	}
+	if err := g.usable(); err != nil {
+		return nil, err
+	}
+	out, err := g.forward(ctx, r, body)
+	if err != nil {
+		return nil, errUnavailable
+	}
+	return out, nil
 }
 
 func (g *Gateway) read(r *http.Request, body []byte, name string) (*response, error) {

@@ -34,6 +34,10 @@ proxy=$!
 trap 'stop_gateway; kill "$proxy" 2>/dev/null || true' EXIT
 wait_for https://localhost:8443
 
+icon=$(curl -sk -o "$WORK/icon" -w '%{http_code} %{content_type}' "$LAB_HTTPS_URL/icons/bitwarden.com/icon.png")
+echo "web icon: $icon"
+[[ $icon == '200 image/'* ]] || { echo 'icon was not served' >&2; exit 1; }
+
 # Run both even if one fails, to learn as much as possible from a round.
 status=0
 node "$here/official-cli.mjs" full "$WORK/ledger.json" || status=1
@@ -52,6 +56,6 @@ bash "$here/lite.sh" start "$WORK/b" "$WORK/b-backups"
 serve "$WORK/b"
 node "$here/official-cli.mjs" resume "$WORK/ledger.json"
 stop_gateway
-serve "$WORK/b" -uplink-bps "${SLOW_BPS:-400000}"
+serve "$WORK/b" -uplink-bps "${SLOW_BPS:-80000}"
 node "$here/official-cli.mjs" slow "$WORK/ledger.json"
 echo 'PASS gateway'

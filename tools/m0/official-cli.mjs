@@ -44,6 +44,16 @@ function count(options) {
   const want = Object.keys(ledger.acknowledged).length;
   if (items.length !== want) throw new Error(`CLI lists ${items.length} items, expected ${want}`);
 }
+// The folder, its new name, the item's place in it and its favorite mark.
+function organized(options) {
+  const folders = JSON.parse(bw(['list', 'folders'], options)).filter((f) => f.id);
+  if (folders.length !== 1 || folders[0].id !== ledger.organized.folder || folders[0].name !== 'cli-renamed') {
+    throw new Error(`unexpected folders: ${folders.map((f) => f.name)}`);
+  }
+  const item = JSON.parse(bw(['get', 'item', ledger.organized.item], options));
+  if (item.folderId !== ledger.organized.folder || item.favorite !== true) throw new Error('item lost its folder or favorite mark');
+  console.log('cli: folder and favorite are intact');
+}
 function freshLogin(dir) {
   bw(['config', 'server', server], { dir, session: '' });
   return bw(['login', ledger.email, '--passwordenv', 'BW_PASSWORD', '--raw'], { dir, session: '' });
@@ -62,6 +72,17 @@ if (phase === 'full') {
   const gone = create('deleted');
   bw(['delete', 'item', gone.id, '--permanent']);
   delete ledger.acknowledged[gone.name];
+
+  const folder = (name) => ({ input: encode({ name }) });
+  const made = JSON.parse(bw(['create', 'folder'], folder('cli-first-name')));
+  bw(['edit', 'folder', made.id], folder('cli-renamed'));
+  const spare = JSON.parse(bw(['create', 'folder'], folder('cli-removed')));
+  bw(['delete', 'folder', spare.id]);
+  Object.assign(item, { folderId: made.id, favorite: true });
+  item.login.uris = [{ match: null, uri: 'https://bitwarden.com' }]; // the web vault asks for its icon
+  bw(['edit', 'item', item.id], { input: encode(item) });
+  ledger.organized = { item: item.id, folder: made.id };
+  organized();
   bw(['sync', '--force']);
   count();
 } else if (phase === 'resume') {
@@ -72,6 +93,7 @@ if (phase === 'full') {
   const session = freshLogin(dir);
   bw(['sync'], { dir, session });
   count({ dir, session });
+  organized({ dir, session });
 } else if (phase === 'slow') {
   create('slow');
   bw(['sync', '--force']);

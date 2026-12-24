@@ -159,6 +159,43 @@ func TestNothingLeaksBeforePublish(t *testing.T) {
 	}
 }
 
+func TestIconsAndWritesDoNotWaitForEachOther(t *testing.T) {
+	const icon = "/icons/example.com/icon.png"
+	uploading, finish := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(finish) })
+	r := newRig(t, func(c *Config, _ *vault) {
+		c.Store = storeFunc(func(string, []byte) error { close(uploading); <-finish; return nil })
+	})
+	t.Cleanup(unblock)
+	written := make(chan int, 1)
+	go func() { status, _ := r.do("POST", "/api/ciphers", "A"); written <- status }()
+	<-uploading
+	r.expect(t, "GET", icon, "", 200) // served although a write is in progress
+	unblock()
+	if status := <-written; status != 200 {
+		t.Fatalf("write got %d", status)
+	}
+
+	r = newRig(t, nil)
+	fetching, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	r.serve = func(_ http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == icon {
+			close(fetching)
+			<-release
+			return
+		}
+		r.add("A")
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); r.do("GET", icon, "") }()
+	<-fetching
+	r.expect(t, "POST", "/api/ciphers", "A", 200) // published although an icon is stuck
+	free()
+	<-done
+}
+
 func TestConcurrentWritesFormOneChain(t *testing.T) {
 	r := newRig(t, nil)
 	var wg sync.WaitGroup
@@ -338,12 +375,17 @@ func TestClassify(t *testing.T) {
 		method, path string
 		want         Class
 	}{
-		{"GET", "/", Read}, {"GET", "/app/main.js", Read}, {"POST", "/app/main.js", Deny},
+		{"GET", "/", Free}, {"GET", "/app/main.js", Free}, {"POST", "/app/main.js", Deny},
 		{"GET", "/api/sync", Read}, {"POST", "/identity/connect/token", Write},
 		{"POST", "/api/ciphers", Write}, {"DELETE", id, Write}, {"PUT", id + "/restore", Write},
 		{"POST", "/api/accounts/key-management/user-key-id", Write},
 		{"POST", "/api/accounts/key-management/regenerate-keys", Deny},
 		{"GET", "/identity/.well-known/openid-configuration", Read},
+		{"POST", "/api/folders", Write}, {"DELETE", "/api/folders/0b0e7c1a-1111-4222-8333-444455556666", Write},
+		{"GET", "/icons/example.com/icon.png", Free},
+		{"DELETE", "/api/folders", Deny}, {"DELETE", "/api/folders/all", Deny},
+		{"GET", "/icons/localhost/icon.png", Deny}, {"GET", "/icons/example.com:80/icon.png", Deny},
+		{"GET", "/icons/config", Deny}, {"POST", "/icons/example.com/icon.png", Deny},
 		// Unlisted, bulk, or outside v1.
 		{"DELETE", "/api/ciphers", Deny}, {"POST", "/api/ciphers/purge", Deny},
 		{"POST", "/api/ciphers/bulk-shared-folders", Deny}, {"POST", id + "/share", Deny},

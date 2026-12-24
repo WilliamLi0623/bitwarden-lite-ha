@@ -14,10 +14,11 @@ const (
 	Deny  Class = iota
 	Read        // must not change the vault; waits for any write in progress
 	Write       // response is withheld until its snapshot is published
+	Free        // never touches the vault, so it neither waits for writes nor delays them
 )
 
 type route struct {
-	method, pattern string // "*" matches one GUID
+	method, pattern string // "*" matches one GUID, "@" one host name
 	class           Class
 }
 
@@ -43,6 +44,17 @@ var routes = []route{
 	// Clients report a missing key ID right after sign-in; the CLI fails without it.
 	{"POST", "/api/accounts/key-management/user-key-id", Write},
 
+	{"GET", "/api/folders", Read},
+	{"GET", "/api/folders/*", Read},
+	{"POST", "/api/folders", Write},
+	{"PUT", "/api/folders/*", Write},
+	{"POST", "/api/folders/*", Write},
+	{"DELETE", "/api/folders/*", Write},
+	{"POST", "/api/folders/*/delete", Write},
+
+	// Icons come from an in-memory cache or the site itself, which can be slow.
+	{"GET", "/icons/@/icon.png", Free},
+
 	{"POST", "/api/ciphers", Write},
 	{"PUT", "/api/ciphers/*", Write},
 	{"POST", "/api/ciphers/*", Write},
@@ -56,6 +68,8 @@ var routes = []route{
 // Matching only GUIDs keeps bulk actions such as "/api/ciphers/purge" out, along
 // with any that upstream adds later.
 var guid = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+var hostname = regexp.MustCompile(`^[0-9A-Za-z-]{1,63}(\.[0-9A-Za-z-]{1,63})+$`)
 
 // services are prefixes nginx forwards to an application instead of a file.
 var services = map[string]bool{
@@ -85,7 +99,7 @@ func Classify(r *http.Request) (Class, string) {
 		return Deny, "unlisted"
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return Read, "static"
+		return Free, "static"
 	}
 	return Deny, "unlisted"
 }
@@ -101,11 +115,14 @@ func matches(pattern string, segments []string) bool {
 		return false
 	}
 	for i := range want {
-		if want[i] == "*" {
-			if !guid.MatchString(segments[i]) {
-				return false
-			}
-		} else if want[i] != segments[i] {
+		ok := want[i] == segments[i]
+		switch want[i] {
+		case "*":
+			ok = guid.MatchString(segments[i])
+		case "@":
+			ok = hostname.MatchString(segments[i])
+		}
+		if !ok {
 			return false
 		}
 	}
