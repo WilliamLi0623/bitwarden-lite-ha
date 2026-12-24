@@ -62,9 +62,9 @@ async function enable(ledger) {
   const secret = { masterPasswordHash: masterKeys(ledger.email, ledger.password).hash };
   const options = { token: session.access_token };
   const setup = await call('POST', '/api/two-factor/get-authenticator', { ...options, body: secret });
-  ledger.twoFactor = { secret: setup.key, device: crypto.randomUUID() };
+  ledger.twoFactor = { secret: setup.authenticator.key, device: crypto.randomUUID() };
   const turnOn = (code) => call('PUT', '/api/two-factor/authenticator',
-    { ...options, body: { key: setup.key, token: code, userVerificationToken: setup.userVerificationToken } });
+    { ...options, body: { key: setup.authenticator.key, token: code, userVerificationToken: setup.userVerificationToken } });
   await refused('setup with a wrong code', turnOn(wrong(ledger)));
   await turnOn(await freshCode(ledger));
   ledger.twoFactor.recovery = (await call('POST', '/api/two-factor/get-recover', { ...options, body: secret })).code;
