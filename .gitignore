@@ -16,3 +16,6 @@ settings.env
 *.age
 bitwarden-lite_*.tar.gz
 /m0-work/
+.wrangler/
+.dev.vars*
+worker-configuration.d.ts

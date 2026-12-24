@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bwha-coordinator",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Reachable only through the routes added at deployment, never by default.
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "CLUSTER", "class_name": "Cluster" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Cluster"] }],
+  "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "bwha-bundles" }],
+  "vars": {
+    "LEASE_MS": "30000",
+    "TICKET_MS": "60000",
+    "MAX_FAILED_CLAIMS": "6"
+  }
+  // Secret NODE_TOKENS: {"CLUSTER/admin": "<sha256 hex of the token>", "CLUSTER/a": "..."}
+}

@@ -31,6 +31,7 @@ const usage = `usage: gateway-lab COMMAND [flags]
   recover  take over and restore the published head into a new directory
   compare  fail unless the live vault equals the published head
   rekey    re-encrypt the published head for a new set of recipients
+  fetch    save the published head, still encrypted, to -out
   keygen   write a private key and add its public key to -recipients
   tls      terminate HTTPS in front of -upstream and log request shapes
 `
@@ -41,7 +42,7 @@ func main() {
 		log.Fatal(usage)
 	}
 	flags := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
-	remote := flags.String("remote", "", "directory standing in for the coordinator and object store")
+	remoteDir := flags.String("remote", "", "directory standing in for the coordinator and object store")
 	config := flags.String("config", "", "Lite config directory")
 	upstream := flags.String("upstream", "http://127.0.0.1:8080", "Lite address")
 	listen := flags.String("listen", "127.0.0.1:8090", "gateway address")
@@ -52,6 +53,10 @@ func main() {
 	audit := flags.Bool("audit-reads", false, "serve: report reads that change the vault")
 	recipientsPath := flags.String("recipients", "", "file of age public keys to encrypt to")
 	identityPath := flags.String("identity", "", "age private key file")
+	edgeURL := flags.String("edge", "", "coordinator URL, instead of -remote")
+	tokenPath := flags.String("token", "", "edge: file holding this node's token")
+	claimPath := flags.String("claim", "", "edge: file that carries a claim from recover to serve")
+	out := flags.String("out", "", "fetch: target file")
 	flags.Parse(os.Args[2:])
 	if os.Args[1] == "keygen" {
 		keygen(*identityPath, *recipientsPath)
@@ -64,17 +69,32 @@ func main() {
 		requireLoopback(*listen)
 		serveTLS(*listen, target, *cert, *key)
 	}
-	if *remote == "" || (*config == "" && os.Args[1] != "rekey") {
-		log.Fatal("-remote and -config are required")
+	if (*remoteDir == "") == (*edgeURL == "") {
+		log.Fatal("exactly one of -remote and -edge is required")
 	}
-	statePath := filepath.Join(*remote, "coordinator.json")
-	store := checkpoint.DirStore{Dir: filepath.Join(*remote, "objects"), UplinkBitsPerSecond: *uplink}
+	if *config == "" && os.Args[1] != "rekey" && os.Args[1] != "fetch" {
+		log.Fatal("-config is required")
+	}
+	statePath := filepath.Join(*remoteDir, "coordinator.json")
+	store := checkpoint.DirStore{Dir: filepath.Join(*remoteDir, "objects"), UplinkBitsPerSecond: *uplink}
 	source := checkpoint.Source{Dir: *config}
 	ctx := context.Background()
+	var cloud worker
+	if *edgeURL != "" {
+		cloud = dialEdge(*edgeURL, *tokenPath)
+	}
+	// published opens whichever backend holds the history.
+	published := func() remote {
+		if *edgeURL != "" {
+			return cloud
+		}
+		c, err := coordinator.Open(statePath)
+		check(err)
+		return files{c, store}
+	}
 
 	switch os.Args[1] {
 	case "init":
-		check(os.MkdirAll(*remote, 0o700))
 		bundle, err := source.Capture(ctx)
 		check(err)
 		recipients := loadRecipients(*recipientsPath)
@@ -83,9 +103,14 @@ func main() {
 		sealed, err := recipients.Seal(bundle, first)
 		check(err)
 		first.Bundle = checkpoint.Sum(sealed)
-		check(store.Put(ctx, first.Key, sealed))
-		_, err = coordinator.Init(statePath, first)
-		check(err)
+		if *edgeURL != "" {
+			check(cloud.Init(ctx, first, sealed))
+		} else {
+			check(os.MkdirAll(*remoteDir, 0o700))
+			check(store.Put(ctx, first.Key, sealed))
+			_, err = coordinator.Init(statePath, first)
+			check(err)
+		}
 		fmt.Println("published initial version")
 
 	case "serve":
@@ -93,15 +118,31 @@ func main() {
 		target, err := url.Parse(*upstream)
 		check(err)
 		requireLoopback(target.Host)
-		c, err := coordinator.Open(statePath)
-		check(err)
 		recipients := loadRecipients(*recipientsPath)
-		requireSame(ctx, source, store, c.Head(), *identityPath)
-		id, _, err := c.Takeover(rand.Text())
-		check(err)
+		var id coordinator.Identity
+		var authority gateway.Coordinator
 		var objects gateway.Store = store
+		if *edgeURL != "" {
+			same := func(head coordinator.Version) { requireSame(ctx, source, cloud, head, *identityPath) }
+			claim, ok := takeClaim(*claimPath)
+			if ok {
+				same(claim.Head)
+			} else {
+				claim = cloud.claim(same)
+			}
+			session, err := cloud.Open(claim.Identity, claim.Head)
+			check(err)
+			id, authority, objects = claim.Identity, session, session
+		} else {
+			c, err := coordinator.Open(statePath)
+			check(err)
+			requireSame(ctx, source, files{c, store}, c.Head(), *identityPath)
+			id, _, err = c.Takeover(rand.Text())
+			check(err)
+			authority = c
+		}
 		if *dieAt == "partial" {
-			objects = partialStore{store}
+			objects = partialStore{objects}
 		}
 		logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 		var auditRead func(stage, route string)
@@ -109,7 +150,7 @@ func main() {
 			auditRead = auditor(source, logger)
 		}
 		g := gateway.New(gateway.Config{
-			Upstream: target, Identity: id, Coordinator: c, Source: source, Store: objects, Sealer: recipients,
+			Upstream: target, Identity: id, Coordinator: authority, Source: source, Store: objects, Sealer: recipients,
 			Log: logger, AuditRead: auditRead,
 			Reached: func(step string) {
 				if step == *dieAt {
@@ -121,44 +162,59 @@ func main() {
 		log.Fatal(server.ListenAndServe())
 
 	case "recover":
-		c, err := coordinator.Open(statePath)
-		check(err)
 		// Prove this node can decrypt before it takes the cluster from anyone.
-		candidate := c.Head()
-		bundle := openVersion(store, candidate, *identityPath)
-		id, head, err := c.Takeover(rand.Text())
-		check(err)
-		if head != candidate {
-			bundle = openVersion(store, head, *identityPath)
+		var bundle checkpoint.Bundle
+		var id coordinator.Identity
+		var head coordinator.Version
+		if *edgeURL != "" {
+			claim := cloud.claim(func(v coordinator.Version) { bundle = openVersion(ctx, cloud, v, *identityPath) })
+			id, head = claim.Identity, claim.Head
+			check(bundle.WriteDir(*config))
+			saveClaim(*claimPath, claim)
+		} else {
+			c, err := coordinator.Open(statePath)
+			check(err)
+			from := files{c, store}
+			candidate := c.Head()
+			bundle = openVersion(ctx, from, candidate, *identityPath)
+			id, head, err = c.Takeover(rand.Text())
+			check(err)
+			if head != candidate {
+				bundle = openVersion(ctx, from, head, *identityPath)
+			}
+			check(bundle.WriteDir(*config))
 		}
-		check(bundle.WriteDir(*config))
 		fmt.Printf("restored seq %d for epoch %d\n", head.Seq, id.Epoch)
 
 	case "compare":
-		c, err := coordinator.Open(statePath)
+		from := published()
+		head := from.Head()
+		requireSame(ctx, source, from, head, *identityPath)
+		fmt.Printf("live vault equals seq %d\n", head.Seq)
+
+	case "fetch":
+		from := published()
+		data, err := from.Fetch(ctx, from.Head())
 		check(err)
-		requireSame(ctx, source, store, c.Head(), *identityPath)
-		fmt.Printf("live vault equals seq %d\n", c.Head().Seq)
+		check(coordinator.WriteDurable(*out, data, os.O_EXCL))
 
 	case "rekey": // run while no gateway is serving: it takes over the cluster
+		recipients := loadRecipients(*recipientsPath)
+		if *edgeURL != "" {
+			var bundle checkpoint.Bundle
+			claim := cloud.claim(func(v coordinator.Version) { bundle = openVersion(ctx, cloud, v, *identityPath) })
+			session, err := cloud.Open(claim.Identity, claim.Head)
+			check(err)
+			reencrypt(ctx, claim.Identity, session, session, bundle, recipients)
+			check(session.Resign())
+			return
+		}
 		c, err := coordinator.Open(statePath)
 		check(err)
-		recipients := loadRecipients(*recipientsPath)
-		bundle := openVersion(store, c.Head(), *identityPath)
-		id, head, err := c.Takeover(rand.Text())
+		bundle := openVersion(ctx, files{c, store}, c.Head(), *identityPath)
+		id, _, err := c.Takeover(rand.Text())
 		check(err)
-		op := rand.Text()
-		_, err = c.Reserve(id, op)
-		check(err)
-		next := coordinator.Version{Op: op, Parent: head.ID(), State: bundle.State, Keys: recipients.ID(),
-			Key: fmt.Sprintf("epoch-%d/%s", id.Epoch, op)}
-		sealed, err := recipients.Seal(bundle, next)
-		check(err)
-		next.Bundle = checkpoint.Sum(sealed)
-		check(store.Put(ctx, next.Key, sealed))
-		next, err = c.Publish(id, next)
-		check(err)
-		fmt.Printf("re-encrypted seq %d as seq %d\n", head.Seq, next.Seq)
+		reencrypt(ctx, id, c, store, bundle, recipients)
 
 	default:
 		log.Fatal(usage)
@@ -186,19 +242,19 @@ func auditor(source checkpoint.Source, logger *slog.Logger) func(stage, route st
 	}
 }
 
-func requireSame(ctx context.Context, source checkpoint.Source, store checkpoint.DirStore, head coordinator.Version, identityPath string) {
+func requireSame(ctx context.Context, source checkpoint.Source, from remote, head coordinator.Version, identityPath string) {
 	live, err := source.Capture(ctx)
 	check(err)
 	if live.State != head.State {
 		if identityPath == "" {
 			log.Fatalf("live vault differs from published seq %d; pass -identity to see where", head.Seq)
 		}
-		bundle := openVersion(store, head, identityPath)
+		bundle := openVersion(ctx, from, head, identityPath)
 		tmp, err := os.MkdirTemp("", "bwha-compare-")
 		check(err)
-		published := checkpoint.Source{Dir: filepath.Join(tmp, "x")}
-		check(bundle.WriteDir(published.Dir))
-		before, err := published.Parts(ctx)
+		restored := checkpoint.Source{Dir: filepath.Join(tmp, "x")}
+		check(bundle.WriteDir(restored.Dir))
+		before, err := restored.Parts(ctx)
 		check(err)
 		after, err := source.Parts(ctx)
 		check(err)
@@ -217,22 +273,26 @@ func loadRecipients(path string) *checkpoint.Recipients {
 	return recipients
 }
 
-func openVersion(store checkpoint.DirStore, v coordinator.Version, identityPath string) checkpoint.Bundle {
-	info, err := os.Stat(identityPath)
-	check(err)
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		log.Fatalf("%s is readable by other users", identityPath)
-	}
+func openVersion(ctx context.Context, from remote, v coordinator.Version, identityPath string) checkpoint.Bundle {
+	requirePrivate(identityPath)
 	file, err := os.Open(identityPath)
 	check(err)
 	defer file.Close()
 	identities, err := checkpoint.ParseIdentities(file)
 	check(err)
-	data, err := store.Get(v.Key)
+	data, err := from.Fetch(ctx, v)
 	check(err)
 	bundle, err := checkpoint.Open(data, v, identities...)
 	check(err)
 	return bundle
+}
+
+func requirePrivate(path string) {
+	info, err := os.Stat(path)
+	check(err)
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		log.Fatalf("%s is readable by other users", path)
+	}
 }
 
 // keygen never overwrites a key and never prints the private half.
@@ -252,10 +312,10 @@ func requireLoopback(address string) {
 }
 
 // partialStore leaves half an object behind and dies.
-type partialStore struct{ checkpoint.DirStore }
+type partialStore struct{ gateway.Store }
 
 func (s partialStore) Put(ctx context.Context, key string, data []byte) error {
-	err := s.DirStore.Put(ctx, key, data[:len(data)/2])
+	err := s.Store.Put(ctx, key, data[:len(data)/2])
 	if err == nil {
 		err = errors.New("unreachable")
 		os.Exit(99)

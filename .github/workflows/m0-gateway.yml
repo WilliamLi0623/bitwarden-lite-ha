@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, gateway-prototype]
-    paths: [tools/m0/**, '!tools/m0/official-*', '!tools/m0/two-factor*', internal/**, cmd/**, go.mod, go.sum, .github/workflows/m0-gateway.yml]
+    paths: [edge/**, tools/m0/**, '!tools/m0/official-*', '!tools/m0/two-factor*', internal/**, cmd/**, go.mod, go.sum, .github/workflows/m0-gateway.yml]
 
 permissions:
   contents: read
@@ -23,6 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        backend: [files, edge]
+        id: [F01, F02, F03, F04, F05, F06, F07]
         include:
           - { id: F01, step: reserved, outcome: UNKNOWN, fate: absent }
           - { id: F02, step: executed, outcome: UNKNOWN, fate: absent }
@@ -32,7 +34,7 @@ jobs:
           - { id: F06, step: published, outcome: UNKNOWN, fate: present }
           # Also times 100 writes with 2,000 items behind a 10 Mbit/s uplink.
           - { id: F07, step: responded, outcome: ACK, fate: absent, items: 2000, bench: 10000000 }
-    name: ${{ matrix.id }} ${{ matrix.step }}
+    name: ${{ matrix.backend }} ${{ matrix.id }} ${{ matrix.step }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -40,8 +42,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
       - run: mkdir -p "$WORK" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab && GOBIN="$WORK" go install filippo.io/age/cmd/age@v1.4.0
+      - if: matrix.backend == 'edge'
+        run: npm ci --no-audit --no-fund --prefix edge/coordinator
       - name: Run the fault round
         env:
+          BACKEND: ${{ matrix.backend }}
           ITEMS: ${{ matrix.items || 50 }}
           BENCH_BPS: ${{ matrix.bench }}
         run: bash tools/m0/gateway-fault.sh ${{ matrix.step }} ${{ matrix.outcome }} ${{ matrix.fate }}
