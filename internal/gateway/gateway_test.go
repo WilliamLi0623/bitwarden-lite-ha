@@ -45,7 +45,19 @@ func (v *vault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (v *vault) Capture(context.Context) (checkpoint.Bundle, error) {
 	s := v.get()
-	return checkpoint.Bundle{State: "state:" + s, Data: []byte(s)}, nil
+	return checkpoint.Bundle{State: "state:" + s}, nil
+}
+
+// sealer is a fake: "sealed:" marks what would be ciphertext.
+type sealer string
+
+func (s sealer) ID() string { return string(s) }
+
+func (s sealer) Seal(b checkpoint.Bundle, v coordinator.Version) ([]byte, error) {
+	if v.Keys != string(s) || v.State != b.State || v.Op == "" || v.Parent == "" {
+		return nil, errors.New("incomplete version")
+	}
+	return []byte("sealed:" + b.State), nil
 }
 
 type storeFunc func(string, []byte) error
@@ -66,7 +78,7 @@ func newRig(t *testing.T, edit func(*Config, *vault)) *rig {
 	t.Cleanup(upstream.Close)
 	first, _ := v.Capture(t.Context())
 	c, err := coordinator.Init(filepath.Join(t.TempDir(), "state.json"),
-		coordinator.Version{Op: "init", Bundle: first.Sum(), State: first.State})
+		coordinator.Version{Op: "init", Bundle: "b", State: first.State, Keys: "keys-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +87,7 @@ func newRig(t *testing.T, edit func(*Config, *vault)) *rig {
 		t.Fatal(err)
 	}
 	target, _ := url.Parse(upstream.URL)
-	config := Config{Upstream: target, Identity: id, Coordinator: c, Source: v,
+	config := Config{Upstream: target, Identity: id, Coordinator: c, Source: v, Sealer: sealer("keys-1"),
 		Store: storeFunc(func(string, []byte) error { return nil }), WaitTimeout: 5 * time.Second}
 	if edit != nil {
 		edit(&config, v)
@@ -211,6 +223,44 @@ func TestConcurrentWritesFormOneChain(t *testing.T) {
 	if head.Seq != 21 || head.State != "state:"+r.get() {
 		t.Fatalf("head %+v does not match %q", head, r.get())
 	}
+}
+
+func TestOnlySealedBytesReachTheStore(t *testing.T) {
+	var stored []string
+	r := newRig(t, func(c *Config, _ *vault) {
+		c.Store = storeFunc(func(_ string, data []byte) error { stored = append(stored, string(data)); return nil })
+	})
+	r.expect(t, "POST", "/api/ciphers", "A", 200)
+	head := r.coord.Head()
+	if len(stored) != 1 || stored[0] != "sealed:state:0A" || head.Bundle != checkpoint.Sum([]byte(stored[0])) {
+		t.Fatalf("stored %q, head %+v", stored, head)
+	}
+}
+
+// New recipients must get a readable head even if the next write changes nothing.
+func TestChangedKeysForceANewVersion(t *testing.T) {
+	r := newRig(t, func(c *Config, v *vault) {
+		c.Sealer = sealer("keys-2")
+		v.serve = func(http.ResponseWriter, *http.Request) {}
+	})
+	r.expect(t, "POST", "/identity/connect/token", "", 200)
+	r.expect(t, "POST", "/identity/connect/token", "", 200)
+	if head := r.coord.Head(); head.Seq != 2 || head.Keys != "keys-2" {
+		t.Fatalf("head %+v", head)
+	}
+}
+
+func TestSealFailureIsQuarantined(t *testing.T) {
+	r := newRig(t, func(c *Config, _ *vault) { c.Sealer = brokenSealer{} })
+	r.expect(t, "POST", "/api/ciphers", "x", 504)
+	r.expectQuarantine(t)
+}
+
+type brokenSealer struct{}
+
+func (brokenSealer) ID() string { return "keys-1" }
+func (brokenSealer) Seal(checkpoint.Bundle, coordinator.Version) ([]byte, error) {
+	return nil, errors.New("no entropy")
 }
 
 func TestUnchangedVaultPublishesNothing(t *testing.T) {

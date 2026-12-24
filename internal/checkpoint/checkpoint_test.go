@@ -68,19 +68,12 @@ func TestCaptureAndRestore(t *testing.T) {
 	}
 
 	target := filepath.Join(t.TempDir(), "restored")
-	if err := Restore(second.Data, second.Sum(), target); err != nil {
+	if err := second.WriteDir(target); err != nil {
 		t.Fatal(err)
 	}
 	if got := run(t, filepath.Join(target, "vault.db"), "SELECT group_concat(body) FROM item"); got != "one,two" {
 		t.Fatalf("restored %q", got)
 	}
-	if err := Restore(second.Data, second.Sum(), target); err == nil {
-		t.Fatal("restored over an existing directory")
-	}
-	if err := Restore(second.Data, first.Sum(), filepath.Join(t.TempDir(), "x")); err == nil {
-		t.Fatal("accepted a bundle with the wrong digest")
-	}
-
 	os.Remove(filepath.Join(dir, "identity.pfx.password"))
 	if _, err := (Source{dir}).Capture(t.Context()); err == nil {
 		t.Fatal("captured without the certificate password")

@@ -44,12 +44,19 @@ type Store interface {
 	Put(ctx context.Context, key string, data []byte) error
 }
 
+// Sealer encrypts a bundle for the version it will become.
+type Sealer interface {
+	ID() string
+	Seal(checkpoint.Bundle, coordinator.Version) ([]byte, error)
+}
+
 type Config struct {
 	Upstream    *url.URL
 	Identity    coordinator.Identity
 	Coordinator Coordinator
 	Source      Source
 	Store       Store
+	Sealer      Sealer
 	Log         *slog.Logger
 	WaitTimeout time.Duration // how long a request may queue
 	OpTimeout   time.Duration // how long one operation may run in total
@@ -309,7 +316,7 @@ func (g *Gateway) execute(ctx context.Context, r *http.Request, body []byte, op,
 	captured := time.Now()
 	g.Reached("captured")
 
-	if bundle.State == parent.State {
+	if bundle.State == parent.State && parent.Keys == g.Sealer.ID() {
 		if err := g.Coordinator.Release(g.Identity, op); err != nil {
 			return nil, 0, fmt.Errorf("release: %w", err)
 		}
@@ -320,10 +327,16 @@ func (g *Gateway) execute(ctx context.Context, r *http.Request, body []byte, op,
 	}
 
 	version := coordinator.Version{
-		Op: op, Parent: parent.ID(), Bundle: bundle.Sum(), State: bundle.State,
+		Op: op, Parent: parent.ID(), State: bundle.State, Keys: g.Sealer.ID(),
 		Key: fmt.Sprintf("epoch-%d/%s", g.Identity.Epoch, op),
 	}
-	if err := g.Store.Put(ctx, version.Key, bundle.Data); err != nil {
+	sealed, err := g.Sealer.Seal(bundle, version)
+	if err != nil {
+		return nil, 0, fmt.Errorf("seal: %w", err)
+	}
+	version.Bundle = checkpoint.Sum(sealed)
+	encrypted := time.Now()
+	if err := g.Store.Put(ctx, version.Key, sealed); err != nil {
 		return nil, 0, fmt.Errorf("store: %w", err)
 	}
 	stored := time.Now()
@@ -342,9 +355,9 @@ func (g *Gateway) execute(ctx context.Context, r *http.Request, body []byte, op,
 		return nil, 0, errors.New("receipt does not match this operation")
 	}
 	g.Reached("published")
-	g.Log.Info("published", "op", op, "route", name, "bytes", len(bundle.Data),
+	g.Log.Info("published", "op", op, "route", name, "bytes", len(sealed),
 		"forward_ms", forwarded.Sub(started).Milliseconds(), "capture_ms", captured.Sub(forwarded).Milliseconds(),
-		"store_ms", stored.Sub(captured).Milliseconds(), "publish_ms", time.Since(stored).Milliseconds())
+		"seal_ms", encrypted.Sub(captured).Milliseconds(), "store_ms", stored.Sub(encrypted).Milliseconds(), "publish_ms", time.Since(stored).Milliseconds())
 	return out, receipt.Seq, nil
 }
 

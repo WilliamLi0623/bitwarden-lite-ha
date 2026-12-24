@@ -7,6 +7,11 @@ mode=$1
 : "${WORK:?}" "${LITE_IMAGE:?}"
 here=$(cd "$(dirname "$0")" && pwd)
 lab="$WORK/gateway-lab"
+# Bundles are encrypted to a standby and to an offline key. The primary gets
+# only the public halves.
+mkdir -p "$WORK/keys"
+to="$WORK/keys/recipients"
+for name in standby offline; do "$lab" keygen -identity "$WORK/keys/$name.key" -recipients "$to"; done
 export LAB_HTTPS_URL=https://localhost:8443 NODE_EXTRA_CA_CERTS="$WORK/tls.crt"
 gateway=''
 
@@ -15,7 +20,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$WORK/tls.key" -out "
 
 wait_for() { for _ in $(seq 50); do curl -sfk -o /dev/null "$1/api/config" && return; sleep 0.2; done; echo "$1 is not ready" >&2; exit 1; }
 serve() {
-  "$lab" serve -remote "$WORK/remote" -config "$1" "${@:2}" >>"$WORK/gateway.log" 2>&1 &
+  "$lab" serve -remote "$WORK/remote" -recipients "$to" -config "$1" "${@:2}" >>"$WORK/gateway.log" 2>&1 &
   gateway=$!
   wait_for http://localhost:8090
 }
@@ -25,7 +30,7 @@ bash "$here/lite.sh" start "$WORK/a" "$WORK/a-backups"
 node "$here/client.mjs" seed "$WORK/ledger.json"
 front=http://127.0.0.1:8080
 if [ "$mode" = gateway ]; then
-  "$lab" init -remote "$WORK/remote" -config "$WORK/a"
+  "$lab" init -remote "$WORK/remote" -recipients "$to" -config "$WORK/a"
   serve "$WORK/a" -audit-reads
   front=http://127.0.0.1:8090
 fi
@@ -47,11 +52,11 @@ LITE_URL=$front node "$here/client.mjs" verify "$WORK/ledger.json" || status=1
 [ "$status" = 0 ] || exit 1
 [ "$mode" = gateway ] || { echo 'PASS control'; exit 0; }
 
-"$lab" compare -remote "$WORK/remote" -config "$WORK/a"
+"$lab" compare -remote "$WORK/remote" -identity "$WORK/keys/standby.key" -config "$WORK/a"
 stop_gateway
 bash "$here/lite.sh" stop
 rm -rf "${WORK:?}/a" "${WORK:?}/a-backups"
-"$lab" recover -remote "$WORK/remote" -config "$WORK/b"
+"$lab" recover -remote "$WORK/remote" -identity "$WORK/keys/standby.key" -config "$WORK/b"
 bash "$here/lite.sh" start "$WORK/b" "$WORK/b-backups"
 serve "$WORK/b"
 node "$here/official-cli.mjs" resume "$WORK/ledger.json"

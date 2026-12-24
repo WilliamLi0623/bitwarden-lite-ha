@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, gateway-prototype]
-    paths: [tools/m0/**, '!tools/m0/official-*', '!tools/m0/two-factor*', internal/**, cmd/**, go.mod, .github/workflows/m0-gateway.yml]
+    paths: [tools/m0/**, '!tools/m0/official-*', '!tools/m0/two-factor*', internal/**, cmd/**, go.mod, go.sum, .github/workflows/m0-gateway.yml]
 
 permissions:
   contents: read
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
-      - run: mkdir -p "$WORK" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab
+      - run: mkdir -p "$WORK" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab && GOBIN="$WORK" go install filippo.io/age/cmd/age@v1.4.0
       - name: Run the fault round
         env:
           ITEMS: ${{ matrix.items || 50 }}

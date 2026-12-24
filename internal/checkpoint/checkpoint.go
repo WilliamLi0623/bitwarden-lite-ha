@@ -1,20 +1,17 @@
-// Package checkpoint captures everything another host needs to run Lite, and
-// restores it into an empty directory.
+// Package checkpoint captures everything another host needs to run Lite,
+// encrypts it, and restores it into an empty directory.
 //
-// Bundles are NOT encrypted yet and contain plaintext data-protection keys.
-// Only use synthetic data until that is added.
+// A captured bundle is plaintext, data-protection keys included. Only its
+// sealed form, from Recipients.Seal, may leave the node.
 package checkpoint
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -31,14 +28,23 @@ const database = "vault.db"
 // required must be present or the bundle could not be restored.
 var required = []string{"data-protection", "identity.pfx", "identity.pfx.password"}
 
-// Bundle is a self-contained recovery point.
+// Bundle is a self-contained recovery point, in the clear.
 type Bundle struct {
 	State string // logical digest: equal content gives an equal digest
-	Data  []byte // tar.gz
+	files map[string][]byte
 }
 
-// Sum is the SHA-256 of the packed bundle.
-func (b Bundle) Sum() string { return sum(b.Data) }
+func (b Bundle) names() []string {
+	names := make([]string, 0, len(b.files))
+	for name := range b.files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Sum is the hex SHA-256 used to name and check bundles.
+func Sum(data []byte) string { return sum(data) }
 
 func sum(data []byte) string {
 	h := sha256.Sum256(data)
@@ -96,7 +102,16 @@ func (s Source) Capture(ctx context.Context) (Bundle, error) {
 			return Bundle{}, err
 		}
 	}
-	return pack(files, content)
+	b := Bundle{files: files}
+	state := sha256.New()
+	fmt.Fprintln(state, "db", content)
+	for _, name := range b.names() {
+		if name != database { // the raw file differs between equal databases
+			fmt.Fprintln(state, name, sum(files[name]))
+		}
+	}
+	b.State = hex.EncodeToString(state.Sum(nil))
+	return b, nil
 }
 
 // Parts digests each table and required file on its own, to show what changed.
@@ -111,7 +126,7 @@ func (s Source) Parts(ctx context.Context) (map[string]string, error) {
 	}
 	defer os.RemoveAll(tmp)
 	dir := filepath.Join(tmp, "x")
-	if err := Restore(bundle.Data, bundle.Sum(), dir); err != nil {
+	if err := bundle.WriteDir(dir); err != nil {
 		return nil, err
 	}
 	db := filepath.Join(dir, database)
@@ -186,82 +201,6 @@ func collect(dir, name string, files map[string][]byte) error {
 		err = fmt.Errorf("%s is empty", name)
 	}
 	return err
-}
-
-func pack(files map[string][]byte, content string) (Bundle, error) {
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	state := sha256.New()
-	fmt.Fprintln(state, "db", content)
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(zw)
-	for _, name := range names {
-		if name != database { // the raw file differs between equal databases
-			fmt.Fprintln(state, name, sum(files[name]))
-		}
-		header := &tar.Header{Name: name, Mode: 0o600, Size: int64(len(files[name]))}
-		if err := tw.WriteHeader(header); err != nil {
-			return Bundle{}, err
-		}
-		if _, err := tw.Write(files[name]); err != nil {
-			return Bundle{}, err
-		}
-	}
-	if err := errors.Join(tw.Close(), zw.Close()); err != nil {
-		return Bundle{}, err
-	}
-	return Bundle{State: hex.EncodeToString(state.Sum(nil)), Data: buf.Bytes()}, nil
-}
-
-// Restore unpacks a verified bundle. The target must not already exist.
-func Restore(data []byte, wantSum, dir string) error {
-	if sum(data) != wantSum {
-		return errors.New("bundle does not match its published digest")
-	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return err
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	tr := tar.NewReader(zr)
-	seen := map[string]bool{}
-	for {
-		header, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if !filepath.IsLocal(header.Name) || header.Typeflag != tar.TypeReg {
-			return fmt.Errorf("unsafe bundle entry %q", header.Name)
-		}
-		target := filepath.Join(dir, filepath.FromSlash(header.Name))
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return err
-		}
-		content, err := io.ReadAll(tr)
-		if err != nil {
-			return err
-		}
-		if err := coordinator.WriteDurable(target, content, os.O_EXCL); err != nil {
-			return err
-		}
-		top, _, _ := strings.Cut(header.Name, "/")
-		seen[top] = true
-	}
-	for _, name := range append([]string{database}, required...) {
-		if !seen[name] {
-			return fmt.Errorf("bundle is missing %s", name)
-		}
-	}
-	return nil
 }
 
 // DirStore is a create-only object store in a local directory.

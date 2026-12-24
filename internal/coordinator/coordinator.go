@@ -35,8 +35,9 @@ type Version struct {
 	Op     string `json:"op"`
 	Parent string `json:"parent"`
 	Key    string `json:"key"`    // object holding the bundle
-	Bundle string `json:"bundle"` // SHA-256 of the bundle
+	Bundle string `json:"bundle"` // SHA-256 of the encrypted bundle
 	State  string `json:"state"`  // logical digest of the content
+	Keys   string `json:"keys"`   // which set of recipients can decrypt it
 }
 
 // ID identifies a version and everything before it, through Parent.
@@ -182,7 +183,8 @@ func (c *Coordinator) Publish(id Identity, v Version) (Version, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if done, ok := c.s.Commits[v.Op]; ok {
-		if done.Bundle != v.Bundle || done.Key != v.Key || done.Parent != v.Parent {
+		v.Seq, v.Epoch = done.Seq, done.Epoch // assigned here, not by the caller
+		if done != v {
 			return Version{}, ErrMismatch
 		}
 		return done, nil
