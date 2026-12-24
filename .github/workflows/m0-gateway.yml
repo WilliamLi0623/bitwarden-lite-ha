@@ -1,0 +1,52 @@
+name: M0 gateway faults
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, gateway-prototype]
+    paths: [tools/m0/**, internal/**, cmd/**, go.mod, .github/workflows/m0-gateway.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m0-gateway-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ghcr.io/bitwarden/lite:2026.11.3, multi-arch index
+  LITE_IMAGE: ghcr.io/bitwarden/lite@sha256:6cbb03e10bf4ec85e92bc3fa39e94d9e90e8ea7cdd68e427340c67c50441e8a9
+  WORK: ${{ github.workspace }}/m0-work
+
+jobs:
+  fault:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: F01, step: reserved, outcome: UNKNOWN, fate: absent }
+          - { id: F02, step: executed, outcome: UNKNOWN, fate: absent }
+          - { id: F03, step: captured, outcome: UNKNOWN, fate: absent }
+          - { id: F04, step: partial, outcome: UNKNOWN, fate: absent }
+          - { id: F05, step: stored, outcome: UNKNOWN, fate: absent }
+          - { id: F06, step: published, outcome: UNKNOWN, fate: present }
+          # Also times 100 writes with 2,000 items behind a 10 Mbit/s uplink.
+          - { id: F07, step: responded, outcome: ACK, fate: absent, items: 2000, bench: 10000000 }
+    name: ${{ matrix.id }} ${{ matrix.step }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: mkdir -p "$WORK" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab
+      - name: Run the fault round
+        env:
+          ITEMS: ${{ matrix.items || 50 }}
+          BENCH_BPS: ${{ matrix.bench }}
+        run: bash tools/m0/gateway-fault.sh ${{ matrix.step }} ${{ matrix.outcome }} ${{ matrix.fate }}
+      - name: Gateway log
+        if: always()
+        run: tail -n 40 "$WORK/gateway.log"
+      - if: failure()
+        run: bash tools/m0/lite.sh logs

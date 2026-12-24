@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, gateway-prototype]
   pull_request:
 
 permissions:
@@ -15,4 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 tests/validate_plan.py
-      - run: bash -n tools/m0/lite.sh && node --check tools/m0/client.mjs
+      - run: bash -n tools/m0/lite.sh && bash -n tools/m0/gateway-fault.sh && node --check tools/m0/client.mjs
+
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: test -z "$(gofmt -l .)" && go vet ./... && sqlite3 --version
+      - run: go test -race -count=1 -timeout 5m ./...

@@ -3,7 +3,11 @@
 //
 //   node client.mjs seed      LEDGER.json          register, write items, record what was acknowledged
 //   node client.mjs verify    LEDGER.json          fresh login, full sync, decrypt and compare everything
+//   node client.mjs verify    LEDGER.json present|absent   same, and check what became of UNKNOWN attempts
 //   node client.mjs verify-fails LEDGER.json       succeed only if that login is refused
+//   node client.mjs attempt   LEDGER.json ACK|UNKNOWN      create one item and require this outcome
+//   node client.mjs crud      LEDGER.json          update, delete and restore items; check denied routes
+//   node client.mjs bench     LEDGER.json OUT.json time 100 item creations
 //   node client.mjs probe     LEDGER.json VAULT.db OUT.json   which tables each request writes; snapshot cost
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -149,7 +153,7 @@ async function seed(path) {
   console.log(`seeded ${Object.keys(ledger.acknowledged).length} acknowledged items`);
 }
 
-async function verify(path) {
+async function verify(path, unknown) {
   const ledger = JSON.parse(fs.readFileSync(path, 'utf8'));
   const { userKey, ciphers } = await sync(await login(ledger));
   const read = {};
@@ -159,11 +163,100 @@ async function verify(path) {
     const item = { name: text(cipher.name), username: text(source.username), password: text(source.password) };
     read[item.name] = digest(item);
   }
+  if (unknown === 'present') Object.assign(ledger.acknowledged, ledger.unknown);
   const expected = Object.entries(ledger.acknowledged);
   const wrong = expected.filter(([name, value]) => read[name] !== value).length;
   const extra = Object.keys(read).length - (expected.length - wrong);
   if (wrong || extra || !expected.length) throw new Error(`${wrong} missing or wrong, ${extra} unexpected`);
   console.log(`decrypted and matched ${expected.length} items`);
+}
+
+const load = (path) => JSON.parse(fs.readFileSync(path, 'utf8'));
+
+// Written durably, because the ledger is the evidence of what was acknowledged.
+function save(path, ledger) {
+  const file = fs.openSync(`${path}.tmp`, 'w', 0o600);
+  fs.writeSync(file, JSON.stringify(ledger));
+  fs.fsyncSync(file);
+  fs.closeSync(file);
+  fs.renameSync(`${path}.tmp`, path);
+}
+
+async function attempt(path, want) {
+  const ledger = load(path);
+  // The access token was saved before the fault, so this is the first write.
+  const userKey = Buffer.from(ledger.session.userKey, 'base64');
+  const item = newItem('attempt');
+  let outcome;
+  try {
+    const created = await call('POST', '/api/ciphers', { token: ledger.session.token, body: itemRequest(item, userKey) });
+    if (!created.id) throw new Error('success without an item');
+    outcome = 'ACK';
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) throw error;
+    outcome = 'UNKNOWN';
+  }
+  if (outcome === 'ACK') ledger.acknowledged[item.name] = digest(item);
+  else ledger.unknown = { ...ledger.unknown, [item.name]: digest(item) };
+  save(path, ledger);
+  console.log(`attempt outcome ${outcome}`);
+  if (outcome !== want) throw new Error(`expected ${want}`);
+}
+
+async function crud(path) {
+  const ledger = load(path);
+  const session = await login(ledger);
+  const { userKey } = await sync(session);
+  const { token } = session;
+  const create = (item) => call('POST', '/api/ciphers', { token, body: itemRequest(item, userKey) });
+
+  const kept = newItem('updated');
+  const created = await create(kept);
+  kept.password = 'changed';
+  const updated = await call('PUT', `/api/ciphers/${created.id}`,
+    { token, body: { ...itemRequest(kept, userKey), lastKnownRevisionDate: created.revisionDate } });
+  await call('PUT', `/api/ciphers/${updated.id}/delete`, { token });
+  await call('PUT', `/api/ciphers/${updated.id}/restore`, { token });
+  ledger.acknowledged[kept.name] = digest(kept);
+
+  const gone = await create(newItem('deleted')); // must stay deleted after recovery
+  await call('DELETE', `/api/ciphers/${gone.id}`, { token });
+
+  const parallel = Array.from({ length: 10 }, (_, i) => newItem(`parallel-${i}`));
+  await Promise.all(parallel.map(create));
+  for (const item of parallel) ledger.acknowledged[item.name] = digest(item);
+
+  const renewed = await call('POST', '/identity/connect/token',
+    { form: { grant_type: 'refresh_token', client_id: 'web', refresh_token: session.refresh } });
+  for (const [method, url] of [['POST', '/api/ciphers/purge'], ['GET', '/admin'], ['POST', '/api/accounts/password']]) {
+    const refused = await call(method, url, { token: renewed.access_token }).then(() => null, (error) => error.status);
+    if (refused !== 403) throw new Error(`${method} ${url} was not denied by the gateway`);
+  }
+  ledger.session = { token: renewed.access_token, userKey: b64(userKey) };
+  save(path, ledger);
+  console.log('crud acknowledged');
+}
+
+async function bench(path, outPath) {
+  const ledger = load(path);
+  const session = await login(ledger);
+  const { userKey } = await sync(session);
+  const times = [];
+  for (let i = 0; i < 100; i++) {
+    const item = newItem(`bench-${i}`);
+    const body = itemRequest(item, userKey);
+    const started = performance.now();
+    await call('POST', '/api/ciphers', { token: session.token, body });
+    times.push(performance.now() - started);
+    ledger.acknowledged[item.name] = digest(item);
+  }
+  save(path, ledger);
+  times.sort((a, b) => a - b);
+  const rank = (q) => Math.round(times[Math.ceil(q * times.length) - 1]);
+  const report = { samples: times.length, items_at_end: Object.keys(ledger.acknowledged).length,
+    p50_ms: rank(0.5), p95_ms: rank(0.95), max_ms: Math.round(times.at(-1)) };
+  fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n');
+  console.log(`bench ${JSON.stringify(report)}`);
 }
 
 async function verifyFails(path) {
@@ -247,6 +340,6 @@ async function probe(path, dbPath, outPath) {
 }
 
 const [command, ...args] = process.argv.slice(2);
-const commands = { seed, verify, 'verify-fails': verifyFails, probe };
+const commands = { seed, verify, 'verify-fails': verifyFails, probe, attempt, crud, bench };
 if (!commands[command]) throw new Error(`unknown command ${command}`);
 await commands[command](...args);

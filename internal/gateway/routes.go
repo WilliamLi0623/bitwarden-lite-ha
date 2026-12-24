@@ -1,0 +1,109 @@
+package gateway
+
+import (
+	"net/http"
+	"path"
+	"regexp"
+	"strings"
+)
+
+// Class says how a request is handled. The zero value denies it.
+type Class int
+
+const (
+	Deny  Class = iota
+	Read        // must not change the vault; waits for any write in progress
+	Write       // response is withheld until its snapshot is published
+)
+
+type route struct {
+	method, pattern string // "*" matches one GUID
+	class           Class
+}
+
+// routes is the v1 allowlist for bitwarden/server v2026.11.3. Anything under a
+// service prefix that is not listed is denied, whatever its method.
+var routes = []route{
+	{"POST", "/identity/accounts/prelogin", Read},
+	{"POST", "/identity/accounts/prelogin/password", Read},
+	{"GET", "/identity/.well-known/openid-configuration", Read},
+	{"POST", "/identity/connect/token", Write}, // sign-in and refresh both write grants
+
+	{"GET", "/api/alive", Read},
+	{"GET", "/api/config", Read},
+	{"GET", "/api/sync", Read},
+	{"GET", "/api/accounts/profile", Read},
+	{"GET", "/api/accounts/revision-date", Read},
+	{"GET", "/api/devices/knowndevice", Read},
+	{"GET", "/api/settings/domains", Read},
+	{"GET", "/api/ciphers/*", Read},
+	{"GET", "/api/ciphers/*/details", Read},
+
+	{"POST", "/api/ciphers", Write},
+	{"PUT", "/api/ciphers/*", Write},
+	{"POST", "/api/ciphers/*", Write},
+	{"PUT", "/api/ciphers/*/partial", Write},
+	{"PUT", "/api/ciphers/*/delete", Write},
+	{"PUT", "/api/ciphers/*/restore", Write},
+	{"DELETE", "/api/ciphers/*", Write},
+	{"POST", "/api/ciphers/*/delete", Write},
+}
+
+// Matching only GUIDs keeps bulk actions such as "/api/ciphers/purge" out, along
+// with any that upstream adds later.
+var guid = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// services are prefixes nginx forwards to an application instead of a file.
+var services = map[string]bool{
+	"admin": true, "api": true, "attachments": true, "events": true, "icons": true,
+	"identity": true, "notifications": true, "scim": true, "sso": true,
+}
+
+// Classify matches the path exactly as the client sent it, so encoded or
+// unclean paths that Lite might interpret differently are refused.
+func Classify(r *http.Request) (Class, string) {
+	p := r.URL.EscapedPath()
+	trimmed := p
+	if len(p) > 1 {
+		trimmed = strings.TrimSuffix(p, "/")
+	}
+	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, `%\;`) || path.Clean(p) != trimmed ||
+		r.Header.Get("Upgrade") != "" || overridesMethod(r) {
+		return Deny, "unsafe"
+	}
+	segments := strings.Split(p[1:], "/")
+	if services[strings.ToLower(segments[0])] {
+		for _, candidate := range routes {
+			if candidate.method == r.Method && matches(candidate.pattern, segments) {
+				return candidate.class, candidate.pattern
+			}
+		}
+		return Deny, "unlisted"
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return Read, "static"
+	}
+	return Deny, "unlisted"
+}
+
+func overridesMethod(r *http.Request) bool {
+	return r.Header.Get("X-Http-Method-Override") != "" || r.Header.Get("X-Http-Method") != "" ||
+		r.Header.Get("X-Method-Override") != ""
+}
+
+func matches(pattern string, segments []string) bool {
+	want := strings.Split(pattern[1:], "/")
+	if len(want) != len(segments) {
+		return false
+	}
+	for i := range want {
+		if want[i] == "*" {
+			if !guid.MatchString(segments[i]) {
+				return false
+			}
+		} else if want[i] != segments[i] {
+			return false
+		}
+	}
+	return true
+}
