@@ -20,6 +20,8 @@
 
 ## 尚未开始
 
-Worker、Durable Object、R2、租约与自动接管、节点 Agent、恢复包签名和部署 CLI。
+入口 Worker、自动接管的节点 Agent、真实 Cloudflare 验证、恢复包签名和部署 CLI。
+
+带租约的协调器已在本地模拟器中完成，见 [coordinator.md](coordinator.md)。
 
 恢复包加密已完成，见 [bundle-encryption.md](bundle-encryption.md)。
