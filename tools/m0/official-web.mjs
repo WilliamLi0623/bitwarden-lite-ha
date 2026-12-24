@@ -26,7 +26,7 @@ try {
   await button('Continue').click();
   await page.locator('input[type=password]').first().fill(ledger.password);
   await shot('login');
-  await button('Log in with master password').click();
+  await page.getByRole('button', { name: 'Log in', exact: true }).click();
   // A new account may first be offered the browser extension.
   const later = page.getByText(/add it later|skip to web app/i).first();
   const known = page.getByText('synthetic-0-', { exact: false }).first();

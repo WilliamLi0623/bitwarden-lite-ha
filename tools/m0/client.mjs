@@ -158,7 +158,9 @@ async function verify(path, unknown) {
   const { userKey, ciphers } = await sync(await login(ledger));
   const read = {};
   for (const cipher of ciphers) {
-    const text = (value) => decrypt(value, userKey).toString('utf8');
+    // Official clients give each item its own key, wrapped by the user key.
+    const key = cipher.key ? decrypt(cipher.key, userKey) : userKey;
+    const text = (value) => decrypt(value, key).toString('utf8');
     const source = cipher.login ?? JSON.parse(cipher.data);
     const item = { name: text(cipher.name), username: text(source.username), password: text(source.password) };
     read[item.name] = digest(item);

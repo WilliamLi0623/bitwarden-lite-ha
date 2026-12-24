@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, gateway-prototype]
-    paths: [tools/m0/**, internal/**, cmd/**, go.mod, .github/workflows/m0-gateway.yml]
+    paths: [tools/m0/**, '!tools/m0/official-*', internal/**, cmd/**, go.mod, .github/workflows/m0-gateway.yml]
 
 permissions:
   contents: read

@@ -26,7 +26,10 @@ type statusWriter struct {
 	status int
 }
 
-func (w *statusWriter) WriteHeader(status int) { w.status = status; w.ResponseWriter.WriteHeader(status) }
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
 
 // Unwrap lets ReverseProxy hijack the connection for WebSockets.
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

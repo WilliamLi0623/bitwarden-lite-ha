@@ -330,6 +330,8 @@ func TestClassify(t *testing.T) {
 		{"GET", "/", Read}, {"GET", "/app/main.js", Read}, {"POST", "/app/main.js", Deny},
 		{"GET", "/api/sync", Read}, {"POST", "/identity/connect/token", Write},
 		{"POST", "/api/ciphers", Write}, {"DELETE", id, Write}, {"PUT", id + "/restore", Write},
+		{"POST", "/api/accounts/key-management/user-key-id", Write},
+		{"POST", "/api/accounts/key-management/regenerate-keys", Deny},
 		{"GET", "/identity/.well-known/openid-configuration", Read},
 		// Unlisted, bulk, or outside v1.
 		{"DELETE", "/api/ciphers", Deny}, {"POST", "/api/ciphers/purge", Deny},

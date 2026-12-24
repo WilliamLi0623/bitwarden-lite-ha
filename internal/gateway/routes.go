@@ -39,6 +39,9 @@ var routes = []route{
 	{"GET", "/api/ciphers/*", Read},
 	{"GET", "/api/ciphers/*/details", Read},
 
+	// Clients report a missing key ID right after sign-in; the CLI fails without it.
+	{"POST", "/api/accounts/key-management/user-key-id", Write},
+
 	{"POST", "/api/ciphers", Write},
 	{"PUT", "/api/ciphers/*", Write},
 	{"POST", "/api/ciphers/*", Write},
