@@ -1,0 +1,57 @@
+{
+  "arch": "arm64",
+  "items": 2014,
+  "samples": [
+    {
+      "kind": "kill",
+      "evicted": true,
+      "from": "a",
+      "to": "b",
+      "claimed_s": 12.7,
+      "active_s": 36.7,
+      "usable_s": 44.3
+    },
+    {
+      "kind": "freeze",
+      "evicted": false,
+      "from": "b",
+      "to": "c",
+      "claimed_s": 29.8,
+      "active_s": 54.5,
+      "usable_s": 61.1
+    },
+    {
+      "kind": "kill",
+      "evicted": false,
+      "from": "c",
+      "to": "b",
+      "claimed_s": 29.8,
+      "active_s": 51.8,
+      "usable_s": 59.1
+    },
+    {
+      "kind": "freeze",
+      "evicted": false,
+      "from": "b",
+      "to": "c",
+      "claimed_s": 30.4,
+      "active_s": 52.8,
+      "usable_s": 59.8
+    },
+    {
+      "kind": "kill",
+      "evicted": true,
+      "from": "c",
+      "to": "a",
+      "claimed_s": 25.5,
+      "active_s": 48.2,
+      "usable_s": 54.9
+    },
+    {
+      "kind": "planned",
+      "from": "a",
+      "to": "b",
+      "usable_s": 38.2
+    }
+  ]
+}
