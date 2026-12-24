@@ -44,10 +44,10 @@ jobs:
         run: |
           jq -rR 'fromjson? | select(.path | test("^/(api|identity|icons|notifications|events)")) | "\(.status) \(.method) \(.path)"' \
             "$WORK/requests.log" | sort | uniq -c | sed 's/^/request /'
-      - name: Reads that changed the vault
+      - name: Audit of reads
         if: always() && matrix.mode == 'gateway'
         run: |
-          jq -rR 'fromjson? | select(.msg == "read changed the vault") | "audit: \(.route) changed \(.changed | join(", "))"' \
+          jq -rR 'fromjson? | select(.msg | test("^read (changed|left)")) | "audit \(.msg): \(.route) \(.changed // [] | join(", "))"' \
             "$WORK/gateway.log" | sort | uniq -c | sed 's/^ */request /'
       # Synthetic account only.
       - if: always()

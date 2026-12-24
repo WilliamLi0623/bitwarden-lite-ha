@@ -38,7 +38,8 @@ wait_for https://localhost:8443
 status=0
 node "$here/official-cli.mjs" full "$WORK/ledger.json" || status=1
 node "$here/official-web.mjs" "$WORK/ledger.json" "$WORK/shots" || status=1
-node "$here/client.mjs" verify "$WORK/ledger.json" || status=1
+# Through the same front door: a direct sign-in would write behind the gateway.
+LITE_URL=$front node "$here/client.mjs" verify "$WORK/ledger.json" || status=1
 [ "$status" = 0 ] || exit 1
 [ "$mode" = gateway ] || { echo 'PASS control'; exit 0; }
 

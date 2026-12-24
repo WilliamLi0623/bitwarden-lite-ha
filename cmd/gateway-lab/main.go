@@ -138,6 +138,8 @@ func auditor(source checkpoint.Source, logger *slog.Logger) func(stage, route st
 		if stage == "after" {
 			if changed := checkpoint.Changed(last, now); len(changed) > 0 {
 				logger.Warn("read changed the vault", "route", route, "changed", changed)
+			} else {
+				logger.Info("read left the vault unchanged", "route", route)
 			}
 		}
 		last = now
