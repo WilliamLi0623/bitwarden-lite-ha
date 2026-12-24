@@ -42,13 +42,14 @@ function cutTunnel(node, cut) {
   tunnels[node].cut = cut;
   if (cut) for (const socket of tunnels[node].sockets) socket.destroy();
 }
-function run(name, script, ...args) {
-  try {
-    const out = execFileSync(process.execPath, [new URL(script, import.meta.url).pathname, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    log(`${name}: ${out.trim().split('\n').at(-1)}`);
-  } catch (error) {
-    throw new Error(`${name} failed: ${error.stdout?.slice(-1500)} ${error.stderr?.slice(0, 800)}`);
-  }
+// Must not block: the tunnels above run in this same process.
+async function run(name, script, ...args) {
+  const child = spawn(process.execPath, [new URL(script, import.meta.url).pathname, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (text) => { out += text; });
+  const code = await new Promise((resolve) => child.once('close', resolve));
+  if (code !== 0) throw new Error(`${name} failed: ${out.slice(-2000)}`);
+  log(`${name}: ${out.trim().split('\n').findLast((line) => line.startsWith('PASS'))}`);
 }
 const docker = (...args) => execFileSync('docker', args, { stdio: 'pipe' });
 const token = fs.readFileSync(`${WORK}/keys/monitor.token`, 'utf8').trim();
@@ -119,8 +120,8 @@ try {
     '-cert', `${WORK}/tls.crt`, '-key', `${WORK}/tls.key`], { stdio: 'ignore' });
   try {
     await sleep(1000);
-    run('official CLI', './official-cli.mjs', 'full', ledgerPath);
-    if (process.arch === 'x64') run('official web', './official-web.mjs', ledgerPath, `${WORK}/shots`);
+    await run('official CLI', './official-cli.mjs', 'full', ledgerPath);
+    if (process.arch === 'x64') await run('official web', './official-web.mjs', ledgerPath, `${WORK}/shots`);
   } finally {
     tls.kill('SIGKILL');
   }

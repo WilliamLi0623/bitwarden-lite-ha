@@ -263,16 +263,20 @@ func TestEntryWorker(t *testing.T) {
 		if _, err := a.client.Claim("early", head); !errors.Is(err, edge.ErrHeld) {
 			t.Fatalf("claimed while the old owner may still trust its lease: %v", err)
 		}
-		if _, err := b.client.Claim("back", head); err == nil {
-			t.Fatal("the evicted node claimed at once")
+		// Once the wait is over the cluster is free, but not for the node that
+		// clients could not reach.
+		err := edge.ErrHeld
+		for errors.Is(err, edge.ErrHeld) {
+			time.Sleep(50 * time.Millisecond)
+			_, err = b.client.Claim("back", head)
+		}
+		if !errors.Is(err, edge.ErrTooSoon) {
+			t.Fatalf("the evicted node came back: %v", err)
+		}
+		if waited := time.Since(evicted); waited < lease/3-500*time.Millisecond || waited >= lease {
+			t.Fatalf("the cluster became free after %v", waited)
 		}
 		a.lead(whole)
-		if waited := time.Since(evicted); waited < lease/3-500*time.Millisecond || waited >= lease {
-			t.Fatalf("the next owner started after %v", waited)
-		}
-		if _, err := b.client.Claim("back", head); err == nil {
-			t.Fatal("the evicted node claimed a held cluster")
-		}
 		eventually("node a", 5*time.Second, serves("a"))
 	})
 
