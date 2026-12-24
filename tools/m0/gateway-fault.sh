@@ -57,4 +57,5 @@ if [ -n "${BENCH_BPS:-}" ]; then
   serve "$WORK/b" -uplink-bps "$BENCH_BPS"
   via_gateway bench "$WORK/ledger.json" "$WORK/bench.json"
 fi
+if [ "$outcome" = ACK ]; then fate='present (checked as acknowledged)'; fi
 echo "PASS $step: $outcome attempt is $fate after recovery"
