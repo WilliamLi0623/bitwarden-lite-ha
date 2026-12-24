@@ -19,3 +19,4 @@ bitwarden-lite_*.tar.gz
 .wrangler/
 .dev.vars*
 worker-configuration.d.ts
+deploy/lab/lab.env

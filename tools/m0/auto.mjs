@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { call, digest, encryptItem, load, login, newItem, readItems, save, sync } from './client.mjs';
 
 const [ledgerPath, kinds, outPath] = process.argv.slice(2);
-const { WORK, LAB, EDGE, LITE_IMAGE } = process.env;
+const { WORK, LAB, EDGE, LITE_IMAGE, ENGINE = 'docker' } = process.env;
 const NODES = { a: 1, b: 2, c: 3 };
 let ledger = load(ledgerPath);
 const gatewayOf = (node) => `http://127.0.0.1:${8280 + NODES[node]}`;
@@ -20,7 +20,7 @@ function startNode(node) {
   const out = fs.openSync(`${WORK}/agent-${node}.log`, 'a');
   running[node] = spawn(LAB, ['agent', '-edge', EDGE, '-token', `${WORK}/keys/${node}.token`,
     '-identity', `${WORK}/keys/${node}.key`, '-recipients', `${WORK}/keys/recipients`,
-    '-config', `${WORK}/node-${node}`, '-name', container(node), '-image', LITE_IMAGE, '-env-file', `${WORK}/lite.env`,
+    '-config', `${WORK}/node-${node}`, '-name', container(node), '-engine', ENGINE, '-image', LITE_IMAGE, '-env-file', `${WORK}/lite.env`,
     '-upstream', `http://127.0.0.1:${8180 + NODES[node]}`, '-listen', `127.0.0.1:${8280 + NODES[node]}`, '-entry-key', `${WORK}/keys/${node}.entry`],
   { stdio: ['ignore', out, out] });
 }
@@ -51,7 +51,7 @@ async function run(name, script, ...args) {
   if (code !== 0) throw new Error(`${name} failed: ${out.slice(-2000)}`);
   log(`${name}: ${out.trim().split('\n').findLast((line) => line.startsWith('PASS'))}`);
 }
-const docker = (...args) => execFileSync('docker', args, { stdio: 'pipe' });
+const docker = (...args) => execFileSync(ENGINE, args, { stdio: 'pipe' });
 const token = fs.readFileSync(`${WORK}/keys/monitor.token`, 'utf8').trim();
 const status = async () => (await fetch(`${EDGE}/v1/status`, { headers: { Authorization: `Bearer ${token}` } })).json();
 

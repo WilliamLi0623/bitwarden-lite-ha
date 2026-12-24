@@ -10,6 +10,15 @@
   "durable_objects": {
     "bindings": [{ "name": "CLUSTER", "class_name": "Cluster", "script_name": "bwha-coordinator" }]
   },
+  "env": {
+    "lab": {
+      "name": "bwha-lab-entry",
+      "durable_objects": {
+        "bindings": [{ "name": "CLUSTER", "class_name": "Cluster", "script_name": "bwha-lab-coordinator" }]
+      },
+      "vars": { "CLUSTER_NAME": "lab", "ORIGINS": "{}" } // origins come from lab.sh
+    }
+  },
   "vars": {
     "CLUSTER_NAME": "lab",
     "ORIGINS": "{}" // {"a": "https://a-origin.example.com", ...}, one tunnel per node

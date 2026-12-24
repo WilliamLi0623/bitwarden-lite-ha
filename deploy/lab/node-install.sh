@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Runs as root on one lab node, from a directory that lab.sh filled. Safe to
+# repeat. It adds packages, one user and two services. It does not touch the
+# firewall, routing, kernel settings or any existing service.
+set -euo pipefail
+cd "$(dirname "$0")"
+. ./node.env # NODE EDGE_URL LITE_IMAGE, and TUNNEL_ID TUNNEL_HOST unless NO_TUNNEL
+user=bwha-lab etc=/etc/bwha-lab lib=/usr/local/lib/bwha-lab home=/var/lib/bwha-lab
+port=8281
+
+if [ -e /etc/bwha-lab ] && [ ! -e "$etc/installed-by-lab" ]; then
+  echo "$etc exists but was not made by this script" >&2; exit 1
+fi
+if ss -ltnH "sport = :$port or sport = :8181" | grep -q . && ! systemctl is-active -q bwha-lab-agent; then
+  echo "port $port or 8181 is already in use" >&2; exit 1
+fi
+
+wanted='podman crun passt uidmap sqlite3 ca-certificates'
+missing=$(for p in $wanted; do dpkg-query -W -f '${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || echo "$p"; done)
+install -d -m 755 "$etc" "$lib"
+touch "$etc/installed-by-lab"
+if [ -n "$missing" ]; then
+  # Remember exactly what this adds, so removal takes away nothing else.
+  apt-get -s install --no-install-recommends $missing | awk '/^Inst /{print $2}' >>"$etc/installed-by-lab"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
+fi
+
+id "$user" >/dev/null 2>&1 || useradd --system --create-home --home-dir "$home" --shell /usr/sbin/nologin "$user"
+grep -q "^$user:" /etc/subuid || usermod --add-subuids 700000-765535 --add-subgids 700000-765535 "$user"
+
+install -m 755 gateway-lab "$lib/gateway-lab"
+install -d -m 750 -o root -g "$user" "$etc/secrets"
+for file in node.key node.token entry.key recipients lite.env; do
+  install -m 600 -o "$user" -g "$user" "$file" "$etc/secrets/$file"
+done
+
+cat >/etc/systemd/system/bwha-lab-agent.service <<UNIT
+[Unit]
+Description=bitwarden-lite-ha lab node (synthetic data only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$user
+# Decrypted data only ever lives in this directory, which is in memory.
+RuntimeDirectory=bwha-lab
+RuntimeDirectoryMode=0700
+Environment=HOME=$home XDG_RUNTIME_DIR=/run/bwha-lab TMPDIR=/run/bwha-lab
+ExecStart=$lib/gateway-lab agent -edge $EDGE_URL -token $etc/secrets/node.token -identity $etc/secrets/node.key \\
+  -recipients $etc/secrets/recipients -entry-key $etc/secrets/entry.key -env-file $etc/secrets/lite.env \\
+  -config /run/bwha-lab/node -name bwha-lab-lite -engine podman -image $LITE_IMAGE \\
+  -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port
+# Stopping also stops Lite, which runs in this service's own process group.
+KillMode=control-group
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=always
+RestartSec=5
+MemoryMax=${MEMORY_MAX:-800M}
+OOMScoreAdjust=500
+CPUWeight=50
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+if [ -z "${NO_TUNNEL:-}" ]; then
+  install -m 755 cloudflared "$lib/cloudflared"
+  install -m 600 -o "$user" -g "$user" tunnel.json "$etc/secrets/tunnel.json"
+  cat >"$etc/tunnel.yml" <<YML
+tunnel: $TUNNEL_ID
+credentials-file: $etc/secrets/tunnel.json
+no-autoupdate: true
+ingress:
+  - hostname: $TUNNEL_HOST
+    service: http://127.0.0.1:$port
+  - service: http_status:404
+YML
+  cat >/etc/systemd/system/bwha-lab-tunnel.service <<UNIT
+[Unit]
+Description=bitwarden-lite-ha lab tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$user
+ExecStart=$lib/cloudflared --config $etc/tunnel.yml tunnel run
+Restart=always
+RestartSec=5
+MemoryMax=120M
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+fi
+
+# Pull ahead of time, so the first takeover does not wait for a download.
+(cd / && runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="$(runuser -u "$user" -- mktemp -d)" podman pull -q "$LITE_IMAGE")
+systemctl daemon-reload
+systemctl enable -q bwha-lab-agent
+systemctl restart bwha-lab-agent
+if [ -z "${NO_TUNNEL:-}" ]; then
+  systemctl enable -q bwha-lab-tunnel
+  systemctl restart bwha-lab-tunnel
+fi
+echo "node $NODE installed"

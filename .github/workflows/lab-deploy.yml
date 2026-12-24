@@ -1,0 +1,31 @@
+name: Lab node install
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, gateway-prototype]
+    paths: [deploy/**, internal/agent/**, cmd/**, .github/workflows/lab-deploy.yml]
+
+permissions:
+  contents: read
+
+env:
+  # ghcr.io/bitwarden/lite:2026.11.3, multi-arch index
+  LITE_IMAGE: ghcr.io/bitwarden/lite@sha256:6cbb03e10bf4ec85e92bc3fa39e94d9e90e8ea7cdd68e427340c67c50441e8a9
+  WORK: ${{ github.workspace }}/m0-work
+
+jobs:
+  node:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: mkdir -p "$WORK" && CGO_ENABLED=0 go build -o "$WORK/gateway-lab" ./cmd/gateway-lab && npm ci --no-audit --no-fund --prefix edge
+      - run: bash deploy/lab/ci-test.sh
+        env: { ITEMS: 200 }

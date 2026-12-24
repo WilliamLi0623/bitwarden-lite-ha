@@ -9,6 +9,15 @@
   "durable_objects": { "bindings": [{ "name": "CLUSTER", "class_name": "Cluster" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Cluster"] }],
   "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "bwha-bundles" }],
+  "env": {
+    // The real-world lab. Separate Worker, history and bucket.
+    "lab": {
+      "name": "bwha-lab-coordinator",
+      "durable_objects": { "bindings": [{ "name": "CLUSTER", "class_name": "Cluster" }] },
+      "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "bwha-lab-bundles" }],
+      "vars": { "LEASE_MS": "30000", "TICKET_MS": "60000", "MAX_FAILED_CLAIMS": "6" }
+    }
+  },
   "vars": {
     "LEASE_MS": "30000",
     "TICKET_MS": "60000",

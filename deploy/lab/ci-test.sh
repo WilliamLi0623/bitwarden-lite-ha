@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Installs one node on this throwaway machine against the local simulator,
+# checks what it does to the machine, then removes it. For CI only.
+set -euo pipefail
+: "${WORK:?}" "${LITE_IMAGE:?}" "${GITHUB_ACTIONS:?only for a throwaway CI machine}"
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+lab="$WORK/gateway-lab" edge=http://127.0.0.1:8788
+say() { echo "deploy: $*"; }
+die() { echo "deploy: FAILED $*" >&2; sudo journalctl -u bwha-lab-agent -n 60 --no-pager -o cat >&2 || true; exit 1; }
+
+mkdir -p "$WORK/keys" "$WORK/stage"
+for name in a offline; do "$lab" keygen -identity "$WORK/keys/$name.key" -recipients "$WORK/keys/recipients"; done
+tokens=''
+for name in admin monitor a; do
+  (umask 077; openssl rand -hex 32 >"$WORK/keys/$name.token")
+  tokens+="\"lab/$name\":\"$(tr -d '\n' <"$WORK/keys/$name.token" | sha256sum | cut -d' ' -f1)\","
+done
+echo "NODE_TOKENS='{${tokens%,}}'" >"$WORK/keys/tokens.env"
+LAB_DETACHED=1 node "$root/edge/lab.mjs" --port 8788 --state "$WORK/cloud" --secrets "$WORK/keys/tokens.env" >"$WORK/simulator.log" 2>&1 &
+trap 'kill %1 2>/dev/null || true' EXIT
+for _ in $(seq 100); do curl -s -o /dev/null $edge/v1/status && break; sleep 0.3; done
+bash "$root/tools/m0/lite.sh" start "$WORK/seed" "$WORK/seed-backups"
+node "$root/tools/m0/client.mjs" seed "$WORK/ledger.json"
+bash "$root/tools/m0/lite.sh" stop
+"$lab" init -edge $edge -token "$WORK/keys/admin.token" -recipients "$WORK/keys/recipients" -config "$WORK/seed"
+
+phase() { curl -s -H "Authorization: Bearer $(cat "$WORK/keys/monitor.token")" $edge/v1/status | jq -r '"\(.phase) \(.epoch)"'; }
+wait_active() { # EPOCH
+  for _ in $(seq 180); do [ "$(phase)" = "ACTIVE $1" ] && return; sleep 1; done
+  die "epoch $1 did not become active, but $(phase)"
+}
+# Everything about the network that the node must leave alone.
+network() {
+  sudo iptables-save | grep -v '^#' | sed 's/\[[0-9:]*\]//'
+  sudo ip6tables-save | grep -v '^#' | sed 's/\[[0-9:]*\]//'
+  sudo nft list ruleset | sed -E 's/counter packets [0-9]+ bytes [0-9]+//'
+  sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding
+  ip -o link | awk '{print $2}'; ip route; ip -6 route | grep -v expires; ip rule
+}
+network >"$WORK/network.before"
+
+cp "$lab" "$WORK/stage/gateway-lab"
+cp "$WORK/keys/a.key" "$WORK/stage/node.key"
+cp "$WORK/keys/a.token" "$WORK/stage/node.token"
+openssl rand -hex 32 >"$WORK/stage/entry.key"
+cp "$WORK/keys/recipients" "$here/node-install.sh" "$WORK/stage/"
+printf '%s\n' BW_DOMAIN=localhost BW_INSTALLATION_ID=11111111-1111-4111-8111-111111111111 \
+  BW_INSTALLATION_KEY=synthetic globalSettings__pushRelayBaseUri= >"$WORK/stage/lite.env"
+printf '%s\n' NODE=a EDGE_URL=$edge "LITE_IMAGE=$LITE_IMAGE" NO_TUNNEL=1 >"$WORK/stage/node.env"
+sudo bash "$WORK/stage/node-install.sh"
+wait_active 1
+say "active under systemd with rootless Podman"
+
+network >"$WORK/network.after"
+diff "$WORK/network.before" "$WORK/network.after" || die 'the network configuration changed'
+say 'firewall, forwarding, interfaces and routes are unchanged'
+[ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8281/api/config)" = 404 ] || die 'an unsigned request was not refused'
+ss -ltnH 'sport = :8181 or sport = :8281' | awk '{print $4}' | grep -v '^127\.0\.0\.1:' && die 'a port is open beyond loopback'
+found=$(sudo find / -xdev \( -path /proc -o -path "$WORK" \) -prune -o -name 'vault.db*' -print 2>/dev/null)
+[ -z "$found" ] || die "decrypted data on disk: $found"
+sudo test -e /run/bwha-lab/node/epoch-1/vault.db || die 'the decrypted vault is not where it should be'
+say 'decrypted data exists only in memory'
+say "memory $(systemctl show bwha-lab-agent -p MemoryCurrent --value | numfmt --to=iec) now, $(systemctl show bwha-lab-agent -p MemoryPeak --value | numfmt --to=iec) at most"
+
+sudo systemctl kill -s SIGKILL --kill-whom=main bwha-lab-agent
+sleep 2
+pgrep -u bwha-lab -f 'dotnet|nginx' >/dev/null && die 'Lite outlived the agent'
+wait_active 2
+say 'recovered after the agent was killed'
+
+sudo bash "$WORK/stage/node-install.sh"
+wait_active 3
+say 'installing again works'
+
+sudo bash "$here/node-remove.sh"
+id bwha-lab 2>/dev/null && die 'the user is still there'
+for path in /etc/bwha-lab /usr/local/lib/bwha-lab /var/lib/bwha-lab /run/bwha-lab /etc/systemd/system/bwha-lab-agent.service; do
+  sudo test ! -e "$path" || die "$path is still there"
+done
+network >"$WORK/network.end"
+diff "$WORK/network.before" "$WORK/network.end" || die 'removal left network changes'
+echo 'PASS node install and removal'

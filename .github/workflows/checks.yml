@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 tests/validate_plan.py
-      - run: for f in tools/m0/*.sh; do bash -n "$f" || exit 1; done; for f in tools/m0/*.mjs; do node --check "$f" || exit 1; done
+      - run: for f in tools/m0/*.sh deploy/lab/*.sh; do bash -n "$f" || exit 1; done; for f in tools/m0/*.mjs; do node --check "$f" || exit 1; done
 
   go:
     runs-on: ubuntu-24.04

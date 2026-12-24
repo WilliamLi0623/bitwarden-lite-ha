@@ -1,0 +1,42 @@
+name: Lab seed
+
+# Makes a synthetic vault for the real-world lab. Until this is on the default
+# branch it can only be started by changing this file.
+on:
+  workflow_dispatch:
+  push:
+    branches: [gateway-prototype]
+    paths: [.github/workflows/lab-seed.yml]
+
+permissions:
+  contents: read
+
+env:
+  # ghcr.io/bitwarden/lite:2026.11.3, multi-arch index
+  LITE_IMAGE: ghcr.io/bitwarden/lite@sha256:6cbb03e10bf4ec85e92bc3fa39e94d9e90e8ea7cdd68e427340c67c50441e8a9
+  WORK: ${{ github.workspace }}/m0-work
+
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: |
+          bash tools/m0/lite.sh start "$WORK/seed" "$WORK/backups"
+          ITEMS=2000 node tools/m0/client.mjs seed "$WORK/ledger.json"
+          bash tools/m0/lite.sh stop
+          # A clean stop may still leave a WAL file; fold it into the database.
+          sqlite3 "$WORK/seed/vault.db" 'PRAGMA wal_checkpoint(TRUNCATE)'
+          tar -C "$WORK/seed" -czf "$WORK/config.tar.gz" vault.db data-protection identity.pfx identity.pfx.password
+      # Synthetic throwaway account; expires after one day.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lab-seed
+          path: |
+            ${{ env.WORK }}/config.tar.gz
+            ${{ env.WORK }}/ledger.json
+          retention-days: 1
+          if-no-files-found: error

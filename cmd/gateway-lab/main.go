@@ -66,6 +66,7 @@ func main() {
 	out := flags.String("out", "", "fetch: target file")
 	entryKey := flags.String("entry-key", "", "agent: file with the key shared with the entry")
 	name := flags.String("name", "", "agent: container name")
+	engine := flags.String("engine", "docker", "agent: docker or podman")
 	image := flags.String("image", "", "agent: Lite image pinned by digest")
 	envFile := flags.String("env-file", "", "agent: Lite settings")
 	poll := flags.Duration("poll", 10*time.Second, "agent: how often a standby checks the cluster")
@@ -223,7 +224,7 @@ func main() {
 		defer cancel()
 		check(agent.New(agent.Config{
 			Client: cloud.Client, Identities: loadIdentities(*identityPath), Recipients: loadRecipients(*recipientsPath),
-			Lite:     agent.Docker{Name: *name, Image: *image, Port: port, EnvFile: *envFile},
+			Lite:     agent.Container{Engine: *engine, Name: *name, Image: *image, Port: port, EnvFile: *envFile},
 			Upstream: target, Listen: *listen, WorkDir: *config, Poll: *poll, EntryKey: secret,
 			Log: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
 		}).Run(stop))
