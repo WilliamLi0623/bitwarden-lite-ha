@@ -54,8 +54,11 @@ const wrong = (ledger) => {
   const valid = [-2, -1, 0, 1, 2].map((d) => totp(ledger.twoFactor.secret, stepNow() + d));
   return ['000000', '111111', '222222', '333333', '444444', '555555'].find((code) => !valid.includes(code));
 };
-const enabled = async (session) =>
-  (await call('GET', '/api/two-factor', { token: session.access_token })).data.filter((p) => p.enabled).map((p) => p.type);
+async function enabled(session) {
+  const list = await call('GET', '/api/two-factor', { token: session.access_token });
+  if (list.object !== 'list') throw new Error('unexpected answer to /api/two-factor');
+  return (list.data ?? []).filter((p) => p.enabled).map((p) => p.type); // data is null when none were ever set up
+}
 
 async function enable(ledger) {
   const session = await accepted('password alone, before setup', token(ledger));
