@@ -8,6 +8,7 @@
 | `client.mjs` | 注册、写入、解密核对，并探测每个请求写了哪些表 |
 | `official-clients.sh`、`official-cli.mjs`、`official-web.mjs` | 用官方命令行和网页端走一遍网关，并与直连对照 |
 | `two-factor.sh`、`two-factor.mjs`、`two-factor-web.mjs` | 验证两步登录在两次切换后的行为 |
+| `auto.sh`、`auto.mjs` | 反复杀掉或冻结主节点，测量自动接管耗时并核对数据 |
 | `gateway-fault.sh` | 经网关写入，在指定步骤杀掉旧主并删除其磁盘，恢复后逐条比对 |
 
 工作流 `m0-cross-arch.yml` 的步骤：

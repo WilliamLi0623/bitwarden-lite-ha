@@ -1,0 +1,52 @@
+{
+  "arch": "x64",
+  "items": 2013,
+  "samples": [
+    {
+      "kind": "kill",
+      "from": "c",
+      "to": "b",
+      "claimed_s": 27.7,
+      "active_s": 45.4,
+      "usable_s": 52.2
+    },
+    {
+      "kind": "freeze",
+      "from": "b",
+      "to": "c",
+      "claimed_s": 25.6,
+      "active_s": 43.5,
+      "usable_s": 50.4
+    },
+    {
+      "kind": "kill",
+      "from": "c",
+      "to": "a",
+      "claimed_s": 28.5,
+      "active_s": 47.2,
+      "usable_s": 54.6
+    },
+    {
+      "kind": "freeze",
+      "from": "a",
+      "to": "b",
+      "claimed_s": 30,
+      "active_s": 48.7,
+      "usable_s": 55.3
+    },
+    {
+      "kind": "kill",
+      "from": "b",
+      "to": "a",
+      "claimed_s": 28.9,
+      "active_s": 45.6,
+      "usable_s": 51.6
+    },
+    {
+      "kind": "planned",
+      "from": "a",
+      "to": "c",
+      "usable_s": 30.5
+    }
+  ]
+}

@@ -20,7 +20,9 @@
 
 ## 尚未开始
 
-入口 Worker、自动接管的节点 Agent、真实 Cloudflare 验证、恢复包签名和部署 CLI。
+入口 Worker、真实 Cloudflare 验证、跨租户实机、恢复包签名和部署 CLI。
+
+自动接管在单机实验中通过 20 轮，p95 约 61 秒，见 [automatic-takeover.md](automatic-takeover.md)。
 
 带租约的协调器已在本地模拟器中完成，见 [coordinator.md](coordinator.md)。
 

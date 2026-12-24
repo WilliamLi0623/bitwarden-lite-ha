@@ -5,7 +5,7 @@
 要解决的故障：主节点所属的 Oracle Cloud 租户突然不可访问，无法再登录账号、调用 API 或读取原卷。只要 Cloudflare 正常且仍有一台合格备机，就应在原域名恢复读写，且客户端已确认保存的条目必须可恢复。
 
 > **当前处于 M0 可行性验证阶段，不能用于真实密码库。**
-> 写入网关和协调器只有原型，协调器没有部署到真实 Cloudflare。自动接管、入口 Worker、节点代理和部署 CLI 都还没有实现。
+> 写入网关、协调器和自动接管只有原型，没有在真实 Cloudflare 或跨租户主机上验证。入口 Worker 和部署 CLI 还没有实现。
 
 ## 目标
 
@@ -44,6 +44,7 @@ python tests/validate_plan.py
 | `examples/` | 合成样例 |
 | `internal/`、`cmd/gateway-lab/` | 网关原型，见 [docs/gateway-prototype.md](docs/gateway-prototype.md) |
 | `edge/coordinator/`、`internal/edge/` | 协调器 Worker 及其 Go 客户端，见 [docs/coordinator.md](docs/coordinator.md) |
+| `internal/agent/` | 自动接管程序，见 [docs/automatic-takeover.md](docs/automatic-takeover.md) |
 | `tools/m0/` | M0 实验脚本 |
 
 ## 参与和安全
