@@ -14,12 +14,17 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
+	"syscall"
 	"time"
 
 	"filippo.io/age"
 
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/agent"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/checkpoint"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/coordinator"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/gateway"
@@ -31,6 +36,8 @@ const usage = `usage: gateway-lab COMMAND [flags]
   recover  take over and restore the published head into a new directory
   compare  fail unless the live vault equals the published head
   rekey    re-encrypt the published head for a new set of recipients
+  agent    run a node that takes over by itself (needs -edge)
+  route    send clients to whichever node is active (needs -edge)
   fetch    save the published head, still encrypted, to -out
   keygen   write a private key and add its public key to -recipients
   tls      terminate HTTPS in front of -upstream and log request shapes
@@ -57,6 +64,11 @@ func main() {
 	tokenPath := flags.String("token", "", "edge: file holding this node's token")
 	claimPath := flags.String("claim", "", "edge: file that carries a claim from recover to serve")
 	out := flags.String("out", "", "fetch: target file")
+	origins := flags.String("origins", "", "route: NODE=URL,... of the gateways")
+	name := flags.String("name", "", "agent: container name")
+	image := flags.String("image", "", "agent: Lite image pinned by digest")
+	envFile := flags.String("env-file", "", "agent: Lite settings")
+	poll := flags.Duration("poll", 10*time.Second, "agent: how often a standby checks the cluster")
 	flags.Parse(os.Args[2:])
 	if os.Args[1] == "keygen" {
 		keygen(*identityPath, *recipientsPath)
@@ -72,7 +84,7 @@ func main() {
 	if (*remoteDir == "") == (*edgeURL == "") {
 		log.Fatal("exactly one of -remote and -edge is required")
 	}
-	if *config == "" && os.Args[1] != "rekey" && os.Args[1] != "fetch" {
+	if *config == "" && !slices.Contains([]string{"rekey", "fetch", "route"}, os.Args[1]) {
 		log.Fatal("-config is required")
 	}
 	statePath := filepath.Join(*remoteDir, "coordinator.json")
@@ -192,6 +204,31 @@ func main() {
 		requireSame(ctx, source, from, head, *identityPath)
 		fmt.Printf("live vault equals seq %d\n", head.Seq)
 
+	case "agent":
+		if *edgeURL == "" {
+			log.Fatal("agent needs -edge")
+		}
+		requireLoopback(*listen)
+		target, err := url.Parse(*upstream)
+		check(err)
+		requireLoopback(target.Host)
+		port, err := strconv.Atoi(target.Port())
+		check(err)
+		stop, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		check(agent.New(agent.Config{
+			Client: cloud.Client, Identities: loadIdentities(*identityPath), Recipients: loadRecipients(*recipientsPath),
+			Lite:     agent.Docker{Name: *name, Image: *image, Port: port, EnvFile: *envFile},
+			Upstream: target, Listen: *listen, WorkDir: *config, Poll: *poll,
+			Log: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
+		}).Run(stop))
+
+	case "route":
+		requireLoopback(*listen)
+		entry := &router{cloud: cloud, origins: parseOrigins(*origins)}
+		server := &http.Server{Addr: *listen, Handler: entry, ReadHeaderTimeout: 10 * time.Second}
+		log.Fatal(server.ListenAndServe())
+
 	case "fetch":
 		from := published()
 		data, err := from.Fetch(ctx, from.Head())
@@ -274,17 +311,21 @@ func loadRecipients(path string) *checkpoint.Recipients {
 }
 
 func openVersion(ctx context.Context, from remote, v coordinator.Version, identityPath string) checkpoint.Bundle {
-	requirePrivate(identityPath)
-	file, err := os.Open(identityPath)
+	data, err := from.Fetch(ctx, v)
+	check(err)
+	bundle, err := checkpoint.Open(data, v, loadIdentities(identityPath)...)
+	check(err)
+	return bundle
+}
+
+func loadIdentities(path string) []age.Identity {
+	requirePrivate(path)
+	file, err := os.Open(path)
 	check(err)
 	defer file.Close()
 	identities, err := checkpoint.ParseIdentities(file)
 	check(err)
-	data, err := from.Fetch(ctx, v)
-	check(err)
-	bundle, err := checkpoint.Open(data, v, identities...)
-	check(err)
-	return bundle
+	return identities
 }
 
 func requirePrivate(path string) {

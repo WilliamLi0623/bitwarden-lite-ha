@@ -204,6 +204,11 @@ func (c *Client) Claim(boot string, proven coordinator.Version) (coordinator.Ide
 	return coordinator.Identity{Epoch: out.Epoch, Boot: boot}, err
 }
 
+// Resign gives up a claim or lease at once, abandoning any unfinished write.
+func (c *Client) Resign(id coordinator.Identity) error {
+	return c.post("/v1/resign", owned{Identity: id}, nil)
+}
+
 func query(id coordinator.Identity) url.Values {
 	return url.Values{"epoch": {strconv.Itoa(id.Epoch)}, "boot": {id.Boot}}
 }

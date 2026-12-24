@@ -1,0 +1,392 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/checkpoint"
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/coordinator"
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/edge"
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/edge/edgetest"
+)
+
+const (
+	lease  = 4 * time.Second
+	ticket = 8 * time.Second
+)
+
+var (
+	simulator  string
+	nextTenant atomic.Int64
+)
+
+func TestMain(m *testing.M) {
+	if _, err := exec.LookPath("sqlite3"); err != nil || !edgetest.Installed() {
+		os.Exit(m.Run())
+	}
+	state, err := os.MkdirTemp("", "bwha-agent-")
+	if err != nil {
+		panic(err)
+	}
+	i, err := edgetest.Start(state, lease, ticket)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	simulator = i.URL
+	code := m.Run()
+	i.Stop()
+	os.RemoveAll(state)
+	os.Exit(code)
+}
+
+// fakeLite stores each POST body as a row in the restored database.
+type fakeLite struct {
+	server  *httptest.Server
+	mu      sync.Mutex
+	dir     string
+	onStart func(dir string) error
+	status  atomic.Int64 // answer to writes, 200 by default
+	starts  atomic.Int64
+}
+
+func sqlite(dir, sql string) (string, error) {
+	out, err := exec.Command("sqlite3", filepath.Join(dir, "vault.db"), ".timeout 5000", sql).CombinedOutput()
+	return strings.ReplaceAll(strings.TrimSpace(string(out)), "\r", ""), err
+}
+
+func newFakeLite(t *testing.T) *fakeLite {
+	f := &fakeLite{}
+	f.status.Store(200)
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		dir := f.dir
+		f.mu.Unlock()
+		if dir == "" {
+			panic(http.ErrAbortHandler)
+		}
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			if _, err := sqlite(dir, fmt.Sprintf("INSERT INTO item VALUES('%s')", body)); err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			w.WriteHeader(int(f.status.Load()))
+			return
+		}
+		rows, _ := sqlite(dir, "SELECT group_concat(body) FROM item")
+		io.WriteString(w, rows)
+	}))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func (f *fakeLite) Start(_ context.Context, dir string) error {
+	f.starts.Add(1)
+	if f.onStart != nil {
+		if err := f.onStart(dir); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dir = dir
+	return nil
+}
+
+func (f *fakeLite) Running(context.Context) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dir != ""
+}
+func (f *fakeLite) Stop() error { f.mu.Lock(); defer f.mu.Unlock(); f.dir = ""; return nil }
+
+type cluster struct {
+	t          *testing.T
+	name       string
+	recipients *checkpoint.Recipients
+	key        *age.HybridIdentity
+}
+
+func newCluster(t *testing.T) *cluster {
+	t.Helper()
+	if simulator == "" {
+		t.Skip("needs sqlite3 and npm ci in edge/coordinator")
+	}
+	t.Parallel()
+	key, _ := age.GenerateHybridIdentity()
+	offline, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipients, err := checkpoint.ParseRecipients(strings.NewReader(key.Recipient().String() + "\n" + offline.Recipient().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &cluster{t, fmt.Sprintf("t%d", nextTenant.Add(1)), recipients, key}
+
+	dir := t.TempDir()
+	if out, err := sqlite(dir, "CREATE TABLE item(body); INSERT INTO item VALUES('seed')"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	os.Mkdir(filepath.Join(dir, "data-protection"), 0o700)
+	for _, name := range []string{"data-protection/key-1.xml", "identity.pfx", "identity.pfx.password"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bundle, err := checkpoint.Source{Dir: dir}.Capture(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := coordinator.Version{Op: "first", Key: "initial/first", State: bundle.State, Keys: recipients.ID()}
+	sealed, err := recipients.Seal(bundle, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Bundle = checkpoint.Sum(sealed)
+	if err := c.client("admin", simulator).Init(t.Context(), first, sealed); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (c *cluster) client(node, base string) *edge.Client {
+	client, err := edge.New(base, edgetest.Token(c.name, node))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return client
+}
+
+func (c *cluster) status() edge.Status {
+	c.t.Helper()
+	s, err := c.client("router", simulator).Status()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return s
+}
+
+func (c *cluster) wait(what string, done func(edge.Status) bool) edge.Status {
+	c.t.Helper()
+	for end := time.Now().Add(40 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		s := c.status()
+		if done(s) {
+			return s
+		}
+		if time.Now().After(end) {
+			c.t.Fatalf("timed out waiting for %s, cluster is %+v", what, s)
+		}
+	}
+}
+
+func (c *cluster) waitActive(node string) edge.Status {
+	c.t.Helper()
+	return c.wait(node+" to be active", func(s edge.Status) bool { return s.Phase == "ACTIVE" && s.Owner == node && s.LeaseLeftMS > 0 })
+}
+
+type node struct {
+	*fakeLite
+	t      *testing.T
+	url    string
+	cut    atomic.Bool // drops the link to the coordinator, both ways
+	stop   func()
+	config Config
+}
+
+func (c *cluster) prepare(name string) *node {
+	c.t.Helper()
+	n := &node{fakeLite: newFakeLite(c.t), t: c.t}
+	target, _ := url.Parse(simulator)
+	forward := httputil.NewSingleHostReverseProxy(target)
+	forward.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+	link := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.cut.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		forward.ServeHTTP(w, r)
+	}))
+	c.t.Cleanup(link.Close)
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	address := free.Addr().String()
+	free.Close()
+	upstream, _ := url.Parse(n.server.URL)
+	n.url = "http://" + address
+	n.config = Config{Client: c.client(name, link.URL), Identities: []age.Identity{c.key}, Recipients: c.recipients,
+		Lite: n.fakeLite, Upstream: upstream, Listen: address, WorkDir: c.t.TempDir(), Poll: 300 * time.Millisecond,
+		Log: slog.New(slog.NewTextHandler(testLog{c.t, name}, nil))}
+	return n
+}
+
+type testLog struct {
+	t    *testing.T
+	name string
+}
+
+func (l testLog) Write(p []byte) (int, error) { l.t.Logf("%s %s", l.name, p); return len(p), nil }
+
+func (n *node) run() *node {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- New(n.config).Run(ctx) }()
+	n.stop = sync.OnceFunc(func() {
+		cancel()
+		if err := <-done; err != nil {
+			n.t.Errorf("agent: %v", err)
+		}
+	})
+	n.t.Cleanup(n.stop)
+	return n
+}
+
+func (n *node) do(method, path, body string) (int, string) {
+	request, _ := http.NewRequest(method, n.url+path, strings.NewReader(body))
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	reply, err := client.Do(request)
+	if err != nil {
+		return 0, err.Error()
+	}
+	defer reply.Body.Close()
+	data, _ := io.ReadAll(reply.Body)
+	return reply.StatusCode, string(data)
+}
+
+func (n *node) expect(method, path, body string, status int, text string) {
+	n.t.Helper()
+	got, reply := n.do(method, path, body)
+	// 503 means Lite never saw the request, so a client may repeat it. It
+	// happens briefly when the simulator stalls and the lease looks old.
+	for end := time.Now().Add(10 * time.Second); got == 503 && status != 503 && time.Now().Before(end); {
+		time.Sleep(100 * time.Millisecond)
+		got, reply = n.do(method, path, body)
+	}
+	if got != status || (text != "" && reply != text) {
+		n.t.Fatalf("%s %s: got %d %q, want %d %q", method, path, got, reply, status, text)
+	}
+}
+
+func TestPartitionedOwnerIsReplacedAndReturnsAsStandby(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a").run()
+	first := c.waitActive("a")
+	a.expect("POST", "/api/ciphers", "kept", 200, "")
+	b := c.prepare("b").run()
+
+	a.cut.Store(true)
+	// The old owner may still change its own disk, but must not say so.
+	if status, _ := a.do("POST", "/api/ciphers", "lost"); status == 200 {
+		t.Fatal("a cut-off owner acknowledged a write")
+	}
+	second := c.waitActive("b")
+	if second.Epoch != first.Epoch+1 {
+		t.Fatalf("epoch went from %d to %d", first.Epoch, second.Epoch)
+	}
+	b.expect("GET", "/api/sync", "", 200, "seed,kept")
+	if status, body := a.do("GET", "/api/sync", ""); status == 200 {
+		t.Fatalf("the old owner still answers: %s", body)
+	}
+	b.expect("POST", "/api/ciphers", "new", 200, "")
+
+	a.cut.Store(false)
+	b.stop()
+	c.waitActive("a")
+	a.expect("GET", "/api/sync", "", 200, "seed,kept,new")
+}
+
+func TestPlannedStopHandsOverBeforeTheLeaseEnds(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a").run()
+	c.waitActive("a")
+	a.expect("POST", "/api/ciphers", "kept", 200, "")
+	c.prepare("b").run()
+	time.Sleep(time.Second) // let the standby fetch the head
+	a.stop()
+	stopped := time.Now()
+	c.wait("b to claim", func(s edge.Status) bool { return s.Owner == "b" })
+	if waited := time.Since(stopped); waited > lease/2 {
+		t.Fatalf("handover took %v", waited)
+	}
+	if left, _ := filepath.Glob(filepath.Join(a.config.WorkDir, "epoch-*")); len(left) > 0 {
+		t.Fatalf("decrypted data was left behind: %v", left)
+	}
+}
+
+func TestDirtyVaultIsRebuiltFromTheHead(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a").run()
+	first := c.waitActive("a")
+	a.expect("POST", "/api/ciphers", "kept", 200, "")
+	a.status.Store(500)
+	a.expect("POST", "/api/ciphers", "dirty", 504, "")
+	a.status.Store(200)
+	c.wait("a new epoch", func(s edge.Status) bool { return s.Phase == "ACTIVE" && s.Epoch > first.Epoch })
+	a.expect("GET", "/api/sync", "", 200, "seed,kept")
+}
+
+func TestDeadLiteIsReplaced(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a").run()
+	first := c.waitActive("a")
+	a.fakeLite.Stop() // as if the container was killed
+	c.wait("a new epoch", func(s edge.Status) bool { return s.Phase == "ACTIVE" && s.Epoch > first.Epoch })
+	a.expect("GET", "/api/sync", "", 200, "seed")
+}
+
+func TestStandbyWithoutTheKeyNeverClaims(t *testing.T) {
+	c := newCluster(t)
+	stranger, _ := age.GenerateHybridIdentity()
+	b := c.prepare("b")
+	b.config.Identities = []age.Identity{stranger}
+	b.run()
+	time.Sleep(2 * time.Second)
+	if s := c.status(); s.Epoch != 0 || b.starts.Load() != 0 {
+		t.Fatalf("claimed without being able to decrypt: %+v", s)
+	}
+}
+
+func TestBrokenCandidateStepsAside(t *testing.T) {
+	for name, onStart := range map[string]func(string) error{
+		"Lite does not start": func(string) error { return errors.New("no such image") },
+		"Lite changes the vault while starting": func(dir string) error {
+			_, err := sqlite(dir, "INSERT INTO item VALUES('migrated')")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			b := c.prepare("b")
+			b.onStart = onStart
+			b.run()
+			c.wait("b to try", func(s edge.Status) bool { return s.Owner == "b" })
+			healthy := c.prepare("c").run()
+			started := time.Now()
+			c.waitActive("c")
+			if waited := time.Since(started); waited >= ticket {
+				t.Fatalf("the healthy node waited %v for the broken one", waited)
+			}
+			healthy.expect("GET", "/api/sync", "", 200, "seed")
+		})
+	}
+}

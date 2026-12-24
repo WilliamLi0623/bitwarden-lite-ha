@@ -1,0 +1,45 @@
+name: M0 automatic takeover
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, gateway-prototype]
+    paths: [edge/**, internal/**, cmd/**, go.mod, go.sum, tools/m0/auto*, tools/m0/client.mjs, tools/m0/lite.sh, .github/workflows/m0-auto-takeover.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m0-auto-takeover-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ghcr.io/bitwarden/lite:2026.11.3, multi-arch index
+  LITE_IMAGE: ghcr.io/bitwarden/lite@sha256:6cbb03e10bf4ec85e92bc3fa39e94d9e90e8ea7cdd68e427340c67c50441e8a9
+  WORK: ${{ github.workspace }}/m0-work
+
+jobs:
+  auto:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        batch: [1, 2]
+    name: ${{ matrix.runner }} batch ${{ matrix.batch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: mkdir -p "$WORK" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab && npm ci --no-audit --no-fund --prefix edge/coordinator && docker pull -q "$LITE_IMAGE"
+      - run: bash tools/m0/auto.sh 5 "$WORK/auto.json"
+        env: { ITEMS: 2000 }
+      - name: Agent logs
+        if: always()
+        run: grep -hE '"level":"(WARN|ERROR)"' "$WORK"/agent-*.log | sort | tail -n 80
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: auto-${{ matrix.runner }}-${{ matrix.batch }}
+          path: ${{ env.WORK }}/auto.json

@@ -55,7 +55,16 @@ func (s *Session) Resign() error {
 	s.mu.Lock()
 	s.revoked = true
 	s.mu.Unlock()
-	return s.client.post("/v1/resign", owned{Identity: s.id}, nil)
+	return s.client.Resign(s.id)
+}
+
+// Lost reports whether another node may own the cluster by now. Until then a
+// failed Check can still recover.
+func (s *Session) Lost() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	return s.revoked || now.Sub(s.asked) >= s.lease || now.Round(0).Sub(s.asked.Round(0)) >= s.lease
 }
 
 func (s *Session) keep(ctx context.Context) {

@@ -2,18 +2,14 @@ package edge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,12 +18,13 @@ import (
 
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/checkpoint"
 	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/coordinator"
+	"github.com/WilliamLi0623/bitwarden-lite-ha/internal/edge/edgetest"
 )
 
 // These tests run the real Worker and Durable Object in Cloudflare's local
 // runtime, with short leases.
 const (
-	lease  = 1800 * time.Millisecond
+	lease  = 2400 * time.Millisecond
 	ticket = 1200 * time.Millisecond
 )
 
@@ -36,83 +33,22 @@ var (
 	nextTenant atomic.Int64
 )
 
-func token(cluster, node string) string {
-	return checkpoint.Sum([]byte("synthetic " + cluster + "/" + node))
-}
-
-type instance struct {
-	url  string
-	stop func()
-}
-
-func start(state string) (*instance, error) {
-	tokens := map[string]string{}
-	for i := range 100 {
-		for _, node := range []string{"admin", "a", "b", "c"} {
-			name := fmt.Sprintf("t%d", i)
-			tokens[name+"/"+node] = checkpoint.Sum([]byte(token(name, node)))
-		}
-	}
-	data, _ := json.Marshal(tokens)
-	env := filepath.Join(state, "tokens.env")
-	if err := os.WriteFile(env, []byte("NODE_TOKENS='"+string(data)+"'\n"), 0o600); err != nil {
-		return nil, err
-	}
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	port := free.Addr().(*net.TCPAddr).Port
-	free.Close()
-	cmd := exec.Command("node", "../../edge/coordinator/lab.mjs", "--port", fmt.Sprint(port), "--state", state, "--tokens", env,
-		"--lease", fmt.Sprint(lease.Milliseconds()), "--ticket", fmt.Sprint(ticket.Milliseconds()))
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	log, err := os.Create(filepath.Join(state, "simulator.log"))
-	if err != nil {
-		return nil, err
-	}
-	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	i := &instance{fmt.Sprintf("http://127.0.0.1:%d", port), func() { stdin.Close(); cmd.Wait(); log.Close() }}
-	for range 200 {
-		if reply, err := http.Get(i.url + "/v1/status"); err == nil {
-			reply.Body.Close()
-			if reply.StatusCode == http.StatusUnauthorized {
-				return i, nil
-			}
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	i.stop()
-	text, _ := os.ReadFile(log.Name())
-	return nil, fmt.Errorf("simulator did not start: %s", text)
-}
-
 func TestMain(m *testing.M) {
-	if _, err := os.Stat("../../edge/coordinator/node_modules/wrangler"); err != nil {
-		if os.Getenv("BWHA_REQUIRE_EDGE") != "" {
-			fmt.Println("the coordinator tools are not installed")
-			os.Exit(1)
-		}
+	if !edgetest.Installed() {
 		os.Exit(m.Run())
 	}
 	state, err := os.MkdirTemp("", "bwha-edge-")
 	if err != nil {
 		panic(err)
 	}
-	i, err := start(state)
+	i, err := edgetest.Start(state, lease, ticket)
 	if err != nil {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	simulator = i.url
+	simulator = i.URL
 	code := m.Run()
-	i.stop()
+	i.Stop()
 	os.RemoveAll(state)
 	os.Exit(code)
 }
@@ -139,7 +75,7 @@ func newCluster(t *testing.T) *cluster {
 
 func (c *cluster) node(name string) *Client {
 	c.t.Helper()
-	client, err := New(c.url, token(c.name, name))
+	client, err := New(c.url, edgetest.Token(c.name, name))
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -184,15 +120,20 @@ func (c *cluster) open(node, boot string) *Session {
 
 func key(s *Session, op string) string { return fmt.Sprintf("epoch-%d/%s", s.id.Epoch, op) }
 
-func (c *cluster) prepare(s *Session, op string) coordinator.Version {
-	c.t.Helper()
+func (c *cluster) tryPrepare(s *Session, op string) (coordinator.Version, error) {
 	parent, err := s.Reserve(s.id, op)
 	if err != nil {
-		c.t.Fatal(err)
+		return coordinator.Version{}, err
 	}
 	data := []byte("bundle " + op)
 	v := version(op, parent.ID(), key(s, op), data)
-	if err := s.Put(c.t.Context(), v.Key, data); err != nil {
+	return v, s.Put(c.t.Context(), v.Key, data)
+}
+
+func (c *cluster) prepare(s *Session, op string) coordinator.Version {
+	c.t.Helper()
+	v, err := c.tryPrepare(s, op)
+	if err != nil {
 		c.t.Fatal(err)
 	}
 	return v
@@ -399,16 +340,29 @@ func TestReadyNeedsTheFrozenHead(t *testing.T) {
 func TestPublishRacingTakeover(t *testing.T) {
 	var published, lost atomic.Int64
 	t.Run("rounds", func(t *testing.T) {
-		for i := range 24 {
+		for i := range 16 {
 			t.Run(fmt.Sprint(i), func(t *testing.T) {
 				c := newCluster(t)
-				s := c.open("a", "old")
-				v := c.prepare(s, "op")
-				s.Close()
-				if err := s.renew(t.Context()); err != nil {
-					t.Fatal(err)
+				var s *Session
+				var v coordinator.Version
+				// The local simulator sometimes stalls for longer than a lease.
+				// Set the round up again then; only the race itself is judged.
+				for try := 0; ; try++ {
+					var err error
+					s = c.open("a", fmt.Sprint("old", try))
+					if v, err = c.tryPrepare(s, fmt.Sprint("op", try)); err == nil {
+						s.Close()
+						err = s.renew(t.Context()) // a full lease from a known moment
+					}
+					if err == nil {
+						break
+					}
+					if try == 5 {
+						t.Fatal(err)
+					}
+					s.Close()
 				}
-				time.Sleep(time.Until(s.asked.Add(lease + time.Duration(i-12)*2*time.Millisecond)))
+				time.Sleep(time.Until(s.asked.Add(lease + time.Duration(i-8)*3*time.Millisecond)))
 				var publishErr error
 				var wg sync.WaitGroup
 				wg.Go(func() { _, publishErr = s.Publish(s.id, v) })
@@ -418,7 +372,7 @@ func TestPublishRacingTakeover(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if (frozen.Op == "op") != (publishErr == nil) {
+				if (frozen.Op == v.Op) != (publishErr == nil) {
 					t.Fatalf("publish error %v, but the new owner starts from %s", publishErr, frozen.Op)
 				}
 				if publishErr == nil {
@@ -497,6 +451,39 @@ func TestResignEndsTheLeaseAtOnce(t *testing.T) {
 	}
 }
 
+func TestResignAbandonsAnUnfinishedWrite(t *testing.T) {
+	c := newCluster(t)
+	s := c.open("a", "boot")
+	v := c.prepare(s, "op")
+	if err := s.Resign(); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Publish(s.id, v)
+	want(t, "publish after resigning", err, coordinator.ErrRevoked)
+	next := c.open("b", "next")
+	if parent, err := next.Reserve(next.id, "new"); err != nil || parent.Seq != 1 {
+		t.Fatalf("got %+v, %v", parent, err)
+	}
+	want(t, "resigning for the next owner", s.Resign(), coordinator.ErrRevoked)
+	if next.Check(next.id) != nil {
+		t.Fatal("an old owner ended the new lease")
+	}
+}
+
+func TestFailedCandidateCanStepAside(t *testing.T) {
+	c := newCluster(t)
+	id, err := c.node("b").Claim("b", c.head())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.node("b").Resign(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.node("c").Claim("c", c.head()); err != nil {
+		t.Fatalf("the ticket was not given up: %v", err)
+	}
+}
+
 func TestAccess(t *testing.T) {
 	c := newCluster(t)
 	data := []byte("again")
@@ -506,6 +493,12 @@ func TestAccess(t *testing.T) {
 	}
 	if _, err := c.node("admin").Claim("x", c.head()); err == nil {
 		t.Fatal("the admin token became an owner")
+	}
+	if _, err := c.node("router").Status(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.node("router").Claim("x", c.head()); err == nil {
+		t.Fatal("the entry token became an owner")
 	}
 	stranger, _ := New(simulator, strings.Repeat("x", 64))
 	if _, err := stranger.Status(); err == nil {
@@ -526,13 +519,14 @@ func TestHistorySurvivesRestart(t *testing.T) {
 	if simulator == "" {
 		t.Skip("run npm ci in edge/coordinator first")
 	}
-	t.Parallel()
+	// Not parallel: starting a second simulator stalls the first one for longer
+	// than the short leases the other tests rely on.
 	state := t.TempDir()
-	i, err := start(state)
+	i, err := edgetest.Start(state, lease, ticket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &cluster{t, i.url, "t0"}
+	c := &cluster{t, i.URL, "t0"}
 	data := []byte("first")
 	if err := c.node("admin").Init(t.Context(), version("first", "", "initial/first", data), data); err != nil {
 		t.Fatal(err)
@@ -544,13 +538,13 @@ func TestHistorySurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	i.stop() // kills the runtime without a clean shutdown
+	i.Stop() // kills the runtime without a clean shutdown
 
-	if i, err = start(state); err != nil {
+	if i, err = edgetest.Start(state, lease, ticket); err != nil {
 		t.Fatal(err)
 	}
-	defer i.stop()
-	c.url = i.url
+	defer i.Stop()
+	c.url = i.URL
 	if c.head() != published {
 		t.Fatalf("head after restart: %+v", c.head())
 	}

@@ -69,6 +69,8 @@ export default {
 
     try {
       if (route === "GET /v1/status") return reply(200, { ok: true, ...(await cluster.status()) });
+      // The public entry only needs to know who is active.
+      if (node === "router") return reply(403, { ok: false, error: "forbidden" });
 
       if (request.method === "PUT" && url.pathname === "/v1/object") {
         const query = Object.fromEntries(url.searchParams);

@@ -33,5 +33,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
       - run: npm ci --no-audit --no-fund --prefix edge/coordinator && npm run check --prefix edge/coordinator
-      - run: go test -race -count=1 -timeout 5m ./internal/edge
+      - run: go test -race -count=1 -timeout 5m ./internal/edge ./internal/agent
         env: { BWHA_REQUIRE_EDGE: 1 }

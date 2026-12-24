@@ -170,13 +170,16 @@ export class Cluster extends DurableObject<Env> {
     });
   }
 
-  /** Gives the lease up early, so a planned handover need not wait for expiry. */
+  /**
+   * Gives up the lease or recovery ticket early, so the next node need not wait.
+   * An unfinished operation is abandoned: without the lease it can no longer
+   * publish, and the next claim clears it.
+   */
   async resign(id: Identity): Promise<Result<{}>> {
     return this.ctx.storage.transactionSync(() => {
       const c = this.row();
-      if (!this.owns(c, id)) return no("revoked");
-      if (c.pending_op !== null) return no("busy", c.pending_op);
-      this.sql.exec("UPDATE cluster SET lease_until = 0");
+      if (!c || c.epoch !== id.epoch || c.owner_node !== id.node || c.owner_boot !== id.boot) return no("revoked");
+      this.sql.exec("UPDATE cluster SET lease_until = 0, ticket_until = 0");
       return { ok: true };
     });
   }

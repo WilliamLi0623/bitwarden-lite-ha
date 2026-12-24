@@ -154,9 +154,8 @@ async function seed(path) {
   console.log(`seeded ${Object.keys(ledger.acknowledged).length} acknowledged items`);
 }
 
-async function verify(path, unknown) {
-  const ledger = JSON.parse(fs.readFileSync(path, 'utf8'));
-  const { userKey, ciphers } = await sync(await login(ledger));
+async function readItems(session) {
+  const { userKey, ciphers } = await sync(session);
   const read = {};
   for (const cipher of ciphers) {
     // Official clients give each item its own key, wrapped by the user key.
@@ -166,6 +165,12 @@ async function verify(path, unknown) {
     const item = { name: text(cipher.name), username: text(source.username), password: text(source.password) };
     read[item.name] = digest(item);
   }
+  return read;
+}
+
+async function verify(path, unknown) {
+  const ledger = JSON.parse(fs.readFileSync(path, 'utf8'));
+  const read = await readItems(await login(ledger));
   if (unknown === 'present') Object.assign(ledger.acknowledged, ledger.unknown);
   const expected = Object.entries(ledger.acknowledged);
   const wrong = expected.filter(([name, value]) => read[name] !== value).length;
@@ -342,7 +347,7 @@ async function probe(path, dbPath, outPath) {
   console.log(JSON.stringify(report, null, 2));
 }
 
-export { HttpError, call, digest, load, login, masterKeys, save, sync };
+export { HttpError, call, digest, itemRequest as encryptItem, load, login, masterKeys, newItem, readItems, save, sync };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 const [command, ...args] = process.argv.slice(2);
