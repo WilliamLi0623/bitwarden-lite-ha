@@ -225,7 +225,7 @@ func main() {
 
 	case "route":
 		requireLoopback(*listen)
-		entry := &router{cloud: cloud, origins: parseOrigins(*origins)}
+		entry := &router{status: cloud.Status, origins: parseOrigins(*origins)}
 		server := &http.Server{Addr: *listen, Handler: entry, ReadHeaderTimeout: 10 * time.Second}
 		log.Fatal(server.ListenAndServe())
 
