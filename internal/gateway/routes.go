@@ -34,6 +34,7 @@ var routes = []route{
 	{"GET", "/api/sync", Read},
 	{"GET", "/api/accounts/profile", Read},
 	{"GET", "/api/accounts/revision-date", Read},
+	{"GET", "/api/auth-requests/pending", Read},
 	{"GET", "/api/devices/knowndevice", Read},
 	{"GET", "/api/settings/domains", Read},
 	{"GET", "/api/ciphers/*", Read},

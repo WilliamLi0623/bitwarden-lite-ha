@@ -105,12 +105,13 @@ var (
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	class, name := Classify(r)
 	if class == Deny {
-		http.Error(w, "This operation is not enabled.", http.StatusForbidden)
+		// Never 401 or 403: official clients sign the user out on either.
+		fail(w, http.StatusNotFound, "This operation is not enabled.")
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	if err != nil {
-		http.Error(w, "The request could not be read.", http.StatusBadRequest)
+		fail(w, http.StatusBadRequest, "The request could not be read.")
 		return
 	}
 
@@ -122,10 +123,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, errUnknown):
-		http.Error(w, "The outcome is unknown. Sync before trying again.", http.StatusGatewayTimeout)
+		fail(w, http.StatusGatewayTimeout, "The outcome is unknown. Sync before trying again.")
 	case err != nil:
 		w.Header().Set("Retry-After", "5")
-		http.Error(w, "The vault is temporarily unavailable.", http.StatusServiceUnavailable)
+		fail(w, http.StatusServiceUnavailable, "The vault is temporarily unavailable.")
 	default:
 		for key, values := range out.header {
 			w.Header()[key] = values
@@ -133,6 +134,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(out.status)
 		w.Write(out.body)
 	}
+}
+
+// fail answers in the error format that Bitwarden clients display.
+func fail(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `{"object":"error","message":%q,"validationErrors":null}`, message)
 }
 
 func (g *Gateway) usable() error {

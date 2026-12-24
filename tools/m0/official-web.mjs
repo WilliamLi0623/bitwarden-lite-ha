@@ -46,6 +46,8 @@ try {
     if (await skip.isVisible()) await skip.click();
   }
   await known.waitFor();
+  const tour = page.getByRole('dialog').getByRole('button', { name: 'Skip', exact: true });
+  await tour.waitFor({ timeout: 5000 }).then(() => tour.click(), () => {}); // only on first use
   await shot('vault');
   console.log('web: signed in, items decrypted');
 

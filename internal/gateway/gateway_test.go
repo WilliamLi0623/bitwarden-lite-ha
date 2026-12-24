@@ -321,6 +321,17 @@ func TestInternalAndReplayHeadersAreRemoved(t *testing.T) {
 	}
 }
 
+// Official clients sign the user out on 401 or 403.
+func TestGatewayErrorsNeverSignTheUserOut(t *testing.T) {
+	r := newRig(t, func(c *Config, _ *vault) {
+		c.Store = storeFunc(func(string, []byte) error { return errors.New("down") })
+	})
+	r.expect(t, "POST", "/api/accounts/password", "", 404)
+	r.expect(t, "GET", "/notifications/hub", "", 404)
+	r.expect(t, "POST", "/api/ciphers", "x", 504)
+	r.expect(t, "GET", "/api/sync", "", 503)
+}
+
 func TestClassify(t *testing.T) {
 	const id = "/api/ciphers/0b0e7c1a-1111-4222-8333-444455556666"
 	cases := []struct {
