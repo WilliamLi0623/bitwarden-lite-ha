@@ -20,4 +20,6 @@
 
 ## 尚未开始
 
-Worker、Durable Object、R2、租约与自动接管、节点 Agent、恢复包加密和部署 CLI。
+Worker、Durable Object、R2、租约与自动接管、节点 Agent、恢复包签名和部署 CLI。
+
+恢复包加密已完成，见 [bundle-encryption.md](bundle-encryption.md)。

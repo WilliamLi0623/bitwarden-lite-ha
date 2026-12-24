@@ -28,4 +28,4 @@ Bitwarden 自身的漏洞请按 [Bitwarden 的安全页面](https://bitwarden.co
 
 默认设计在 Cloudflare 边缘终止 TLS，因此 Cloudflare 在信任边界内。Bitwarden 客户端对条目内容做端到端加密，但邮箱、元数据、登录哈希和会话仍会经过代理。
 
-官方备份包中的 `data-protection` 密钥是明文，备份包须先加密再离开节点。
+本项目的恢复包在离开节点前加密，见 [docs/bundle-encryption.md](docs/bundle-encryption.md)。Lite 自带的备份包不加密，其中的 `data-protection` 密钥是明文，不得离开节点。
