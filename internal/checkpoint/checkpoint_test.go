@@ -46,6 +46,19 @@ func TestCaptureAndRestore(t *testing.T) {
 	}
 	run(t, db, "INSERT INTO item VALUES('two')")
 	second := capture()
+	before, err := Source{dir}.Parts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, db, "CREATE TABLE other(x); INSERT INTO item VALUES('temporary')")
+	after, err := Source{dir}.Parts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(Changed(before, after), ","); got != "table item,table other" {
+		t.Fatalf("changed parts: %q", got)
+	}
+	run(t, db, "DROP TABLE other; DELETE FROM item WHERE body='temporary'")
 	if second.State == first.State {
 		t.Fatal("a new row did not change the digest")
 	}

@@ -54,6 +54,9 @@ type Config struct {
 	OpTimeout   time.Duration // how long one operation may run in total
 	// Reached is called at each named step. Lab builds use it to inject faults.
 	Reached func(step string)
+	// AuditRead, when set, runs before and after each read, which then runs
+	// alone. It exists to find reads that write.
+	AuditRead func(stage, route string)
 }
 
 type Gateway struct {
@@ -117,7 +120,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var out *response
 	if class == Read {
-		out, err = g.read(r, body)
+		out, err = g.read(r, body, name)
 	} else {
 		out, err = g.write(r, body, name)
 	}
@@ -180,12 +183,24 @@ func (g *Gateway) enqueue(ctx context.Context) (context.Context, func(), error) 
 	return wait, func() { cancel(); g.queued.Add(-1) }, nil
 }
 
-func (g *Gateway) read(r *http.Request, body []byte) (*response, error) {
+func (g *Gateway) read(r *http.Request, body []byte, name string) (*response, error) {
 	wait, dequeue, err := g.enqueue(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	release, err := g.acquire(wait, 1)
+	share := 1
+	if g.AuditRead != nil {
+		share = readers
+		// Two readers collecting every slot at once would block each other.
+		select {
+		case g.writer <- struct{}{}:
+			defer func() { <-g.writer }()
+		case <-wait.Done():
+			dequeue()
+			return nil, errUnavailable
+		}
+	}
+	release, err := g.acquire(wait, share)
 	dequeue()
 	if err != nil {
 		return nil, err
@@ -197,6 +212,10 @@ func (g *Gateway) read(r *http.Request, body []byte) (*response, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), g.OpTimeout)
 	defer cancel()
+	if g.AuditRead != nil {
+		g.AuditRead("before", name)
+		defer g.AuditRead("after", name)
+	}
 	out, err := g.forward(ctx, r, body)
 	if err != nil {
 		return nil, errUnavailable

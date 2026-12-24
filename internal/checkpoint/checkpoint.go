@@ -99,6 +99,72 @@ func (s Source) Capture(ctx context.Context) (Bundle, error) {
 	return pack(files, content)
 }
 
+// Parts digests each table and required file on its own, to show what changed.
+func (s Source) Parts(ctx context.Context) (map[string]string, error) {
+	bundle, err := s.Capture(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "bwha-parts-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	dir := filepath.Join(tmp, "x")
+	if err := Restore(bundle.Data, bundle.Sum(), dir); err != nil {
+		return nil, err
+	}
+	db := filepath.Join(dir, database)
+	list, err := sqlite(ctx, db, "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	names := strings.Fields(list)
+	args := []string{db}
+	for _, name := range names {
+		args = append(args, ".sha3sum "+name)
+	}
+	digests, err := sqlite(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Fields(digests)
+	if len(lines) != len(names) {
+		return nil, fmt.Errorf("%d digests for %d tables", len(lines), len(names))
+	}
+	parts := map[string]string{}
+	for i, name := range names {
+		parts["table "+name] = lines[i]
+	}
+	files := map[string][]byte{}
+	for _, name := range required {
+		if err := collect(dir, name, files); err != nil {
+			return nil, err
+		}
+	}
+	for name, data := range files {
+		parts["file "+name] = sum(data)
+	}
+	return parts, nil
+}
+
+// Changed lists the names whose digests differ between two results of Parts.
+func Changed(a, b map[string]string) []string {
+	var names []string
+	for name := range a {
+		if a[name] != b[name] {
+			names = append(names, name)
+		}
+	}
+	for name := range b {
+		if _, ok := a[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 func collect(dir, name string, files map[string][]byte) error {
 	found := false
 	err := filepath.WalkDir(filepath.Join(dir, name), func(p string, d fs.DirEntry, err error) error {

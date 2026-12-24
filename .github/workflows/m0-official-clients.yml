@@ -44,6 +44,11 @@ jobs:
         run: |
           jq -rR 'fromjson? | select(.path | test("^/(api|identity|icons|notifications|events)")) | "\(.status) \(.method) \(.path)"' \
             "$WORK/requests.log" | sort | uniq -c | sed 's/^/request /'
+      - name: Reads that changed the vault
+        if: always() && matrix.mode == 'gateway'
+        run: |
+          jq -rR 'fromjson? | select(.msg == "read changed the vault") | "audit: \(.route) changed \(.changed | join(", "))"' \
+            "$WORK/gateway.log" | sort | uniq -c | sed 's/^ */request /'
       # Synthetic account only.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

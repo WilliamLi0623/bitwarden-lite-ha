@@ -44,6 +44,7 @@ func main() {
 	dieAt := flags.String("die-at", "", "exit at: reserved, executed, captured, partial, stored, published")
 	cert := flags.String("cert", "", "tls: certificate file")
 	key := flags.String("key", "", "tls: private key file")
+	audit := flags.Bool("audit-reads", false, "serve: report reads that change the vault")
 	flags.Parse(os.Args[2:])
 	if os.Args[1] == "tls" {
 		target, err := url.Parse(*upstream)
@@ -79,16 +80,21 @@ func main() {
 		requireLoopback(target.Host)
 		c, err := coordinator.Open(statePath)
 		check(err)
-		requireSame(ctx, source, c.Head())
+		requireSame(ctx, source, store, c.Head())
 		id, _, err := c.Takeover(rand.Text())
 		check(err)
 		var objects gateway.Store = store
 		if *dieAt == "partial" {
 			objects = partialStore{store}
 		}
+		logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+		var auditRead func(stage, route string)
+		if *audit {
+			auditRead = auditor(source, logger)
+		}
 		g := gateway.New(gateway.Config{
 			Upstream: target, Identity: id, Coordinator: c, Source: source, Store: objects,
-			Log: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
+			Log: logger, AuditRead: auditRead,
 			Reached: func(step string) {
 				if step == *dieAt {
 					os.Exit(99)
@@ -111,7 +117,7 @@ func main() {
 	case "compare":
 		c, err := coordinator.Open(statePath)
 		check(err)
-		requireSame(ctx, source, c.Head())
+		requireSame(ctx, source, store, c.Head())
 		fmt.Printf("live vault equals seq %d\n", c.Head().Seq)
 
 	default:
@@ -119,11 +125,42 @@ func main() {
 	}
 }
 
-func requireSame(ctx context.Context, source checkpoint.Source, head coordinator.Version) {
+// auditor compares the vault around each read. Changes found before a read came
+// from something other than a request, such as a background job.
+func auditor(source checkpoint.Source, logger *slog.Logger) func(stage, route string) {
+	var last map[string]string
+	return func(stage, route string) {
+		if route == "static" {
+			return
+		}
+		now, err := source.Parts(context.Background())
+		check(err)
+		if stage == "after" {
+			if changed := checkpoint.Changed(last, now); len(changed) > 0 {
+				logger.Warn("read changed the vault", "route", route, "changed", changed)
+			}
+		}
+		last = now
+	}
+}
+
+func requireSame(ctx context.Context, source checkpoint.Source, store checkpoint.DirStore, head coordinator.Version) {
 	live, err := source.Capture(ctx)
 	check(err)
 	if live.State != head.State {
-		log.Fatalf("live vault differs from published seq %d", head.Seq)
+		data, err := store.Get(head.Key)
+		check(err)
+		tmp, err := os.MkdirTemp("", "bwha-compare-")
+		check(err)
+		published := checkpoint.Source{Dir: filepath.Join(tmp, "x")}
+		check(checkpoint.Restore(data, head.Bundle, published.Dir))
+		before, err := published.Parts(ctx)
+		check(err)
+		after, err := source.Parts(ctx)
+		check(err)
+		fmt.Printf("live vault differs from published seq %d in %v\n", head.Seq, checkpoint.Changed(before, after))
+		os.RemoveAll(tmp)
+		os.Exit(1)
 	}
 }
 

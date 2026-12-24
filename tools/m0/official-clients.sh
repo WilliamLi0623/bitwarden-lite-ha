@@ -26,7 +26,7 @@ node "$here/client.mjs" seed "$WORK/ledger.json"
 front=http://127.0.0.1:8080
 if [ "$mode" = gateway ]; then
   "$lab" init -remote "$WORK/remote" -config "$WORK/a"
-  serve "$WORK/a"
+  serve "$WORK/a" -audit-reads
   front=http://127.0.0.1:8090
 fi
 "$lab" tls -upstream "$front" -listen 127.0.0.1:8443 -cert "$WORK/tls.crt" -key "$WORK/tls.key" >"$WORK/requests.log" 2>&1 &
