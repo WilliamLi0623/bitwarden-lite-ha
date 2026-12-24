@@ -27,6 +27,7 @@ const usage = `usage: gateway-lab COMMAND [flags]
   serve    take over and run the gateway
   recover  take over and restore the published head into a new directory
   compare  fail unless the live vault equals the published head
+  tls      terminate HTTPS in front of -upstream and log request shapes
 `
 
 func main() {
@@ -41,7 +42,16 @@ func main() {
 	listen := flags.String("listen", "127.0.0.1:8090", "gateway address")
 	uplink := flags.Int64("uplink-bps", 0, "imitate an upload link of this many bits per second")
 	dieAt := flags.String("die-at", "", "exit at: reserved, executed, captured, partial, stored, published")
+	cert := flags.String("cert", "", "tls: certificate file")
+	key := flags.String("key", "", "tls: private key file")
 	flags.Parse(os.Args[2:])
+	if os.Args[1] == "tls" {
+		target, err := url.Parse(*upstream)
+		check(err)
+		requireLoopback(target.Host)
+		requireLoopback(*listen)
+		serveTLS(*listen, target, *cert, *key)
+	}
 	if *remote == "" || *config == "" {
 		log.Fatal("-remote and -config are required")
 	}

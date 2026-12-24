@@ -1,0 +1,55 @@
+name: M0 official clients
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, gateway-prototype]
+    paths: [tools/m0/**, internal/**, cmd/**, go.mod, .github/workflows/m0-official-clients.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m0-official-clients-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ghcr.io/bitwarden/lite:2026.11.3, multi-arch index
+  LITE_IMAGE: ghcr.io/bitwarden/lite@sha256:6cbb03e10bf4ec85e92bc3fa39e94d9e90e8ea7cdd68e427340c67c50441e8a9
+  WORK: ${{ github.workspace }}/m0-work
+  ITEMS: 50
+
+jobs:
+  clients:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [direct, gateway]
+    name: ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - name: Install the official CLI and the browser driver
+        run: |
+          mkdir -p "$WORK/node" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab
+          npm install --silent --no-audit --no-fund --prefix "$WORK/node" @bitwarden/cli@2026.11.2 playwright-core@1.66.1
+          echo "BW=$WORK/node/node_modules/.bin/bw" >> "$GITHUB_ENV"
+          google-chrome --version
+      - run: bash tools/m0/official-clients.sh ${{ matrix.mode }}
+      - name: Summarize requests
+        if: always()
+        run: |
+          jq -r 'select(.path | test("^/(api|identity|icons|notifications|events)")) | "\(.status) \(.method) \(.path)"' \
+            "$WORK/requests.log" | sort | uniq -c | sed 's/^/request /'
+      # Synthetic account only.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ matrix.mode }}
+          path: ${{ env.WORK }}/shots
+          retention-days: 3
+      - if: failure()
+        run: bash tools/m0/lite.sh logs

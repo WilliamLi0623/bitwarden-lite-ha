@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 tests/validate_plan.py
-      - run: bash -n tools/m0/lite.sh && bash -n tools/m0/gateway-fault.sh && node --check tools/m0/client.mjs
+      - run: bash -n tools/m0/lite.sh && bash -n tools/m0/gateway-fault.sh && bash -n tools/m0/official-clients.sh && for f in tools/m0/*.mjs; do node --check "$f" || exit 1; done
 
   go:
     runs-on: ubuntu-24.04
