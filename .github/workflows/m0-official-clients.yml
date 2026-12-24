@@ -42,7 +42,7 @@ jobs:
       - name: Summarize requests
         if: always()
         run: |
-          jq -r 'select(.path | test("^/(api|identity|icons|notifications|events)")) | "\(.status) \(.method) \(.path)"' \
+          jq -rR 'fromjson? | select(.path | test("^/(api|identity|icons|notifications|events)")) | "\(.status) \(.method) \(.path)"' \
             "$WORK/requests.log" | sort | uniq -c | sed 's/^/request /'
       # Synthetic account only.
       - if: always()

@@ -15,7 +15,14 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 1000 } })).newPage();
 page.setDefaultTimeout(20000);
 const errors = new Set();
-page.on('console', (m) => { if (m.type() === 'error') errors.add(m.text().slice(0, 200)); });
+const redact = (text) => text.replace(/\?[^\s'"]*/g, '?...').replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, '{id}');
+page.on('console', (m) => { if (m.type() === 'error') errors.add(redact(m.text()).slice(0, 200)); });
+const refused = new Map();
+page.on('response', (r) => {
+  if (r.status() < 400) return;
+  const line = `${r.status()} ${r.request().method()} ${redact(new URL(r.url()).pathname)}`;
+  refused.set(line, (refused.get(line) ?? 0) + 1);
+});
 let step = 0;
 const shot = (name) => page.screenshot({ path: `${shots}/${String(++step).padStart(2, '0')}-${name}.png` });
 const button = (name) => page.getByRole('button', { name, exact: false }).first();
@@ -43,7 +50,7 @@ try {
   console.log('web: signed in, items decrypted');
 
   const item = { name: `web-${crypto.randomUUID()}`, username: 'web-user', password: crypto.randomBytes(12).toString('hex') };
-  await button('New').click();
+  await page.getByRole('button', { name: /^(New|Add)$/ }).first().click();
   await shot('new-menu');
   await page.getByRole('menuitem', { name: 'Login' }).first().click();
   const dialog = page.getByRole('dialog');
@@ -72,6 +79,7 @@ try {
   console.log(`web url ${page.url()}\n${(await page.locator('body').innerText()).slice(0, 1200)}`);
   throw error;
 } finally {
+  for (const [line, times] of refused) console.log(`web refused: ${times} ${line}`);
   for (const text of errors) console.log(`web console error: ${text}`);
   await browser.close();
 }
