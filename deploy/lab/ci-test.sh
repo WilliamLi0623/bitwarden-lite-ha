@@ -35,8 +35,9 @@ network() {
   sudo iptables-save | grep -v '^#' | sed 's/\[[0-9:]*\]//'
   sudo ip6tables-save | grep -v '^#' | sed 's/\[[0-9:]*\]//'
   sudo nft list ruleset | sed -E 's/counter packets [0-9]+ bytes [0-9]+//'
+  # This machine's own Docker bridge gains and loses its carrier, hence no "linkdown".
   sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding
-  ip -o link | awk '{print $2}'; ip route; ip -6 route | grep -v expires; ip rule
+  ip -o link | awk '{print $2}'; ip route | sed 's/ linkdown//'; ip -6 route | grep -v expires | sed 's/ linkdown//'; ip rule
 }
 network >"$WORK/network.before"
 

@@ -100,8 +100,14 @@ WantedBy=multi-user.target
 UNIT
 fi
 
-# Pull ahead of time, so the first takeover does not wait for a download.
-(cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME="$home" XDG_RUNTIME_DIR="$(runuser -u "$user" -- mktemp -d)" podman pull -q "$LITE_IMAGE")
+# Pull ahead of time, so the first takeover does not wait for a download. The
+# first start with this user mapping also copies the image layers, which takes
+# up to half a minute, so do that now too.
+scratch=$(runuser -u "$user" -- mktemp -d)
+as_user() { (cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME="$home" XDG_RUNTIME_DIR="$scratch" "$@"); }
+as_user podman pull -q "$LITE_IMAGE"
+as_user podman run --rm --userns keep-id --cgroups disabled --network none --entrypoint /bin/true "$LITE_IMAGE"
+rm -rf "$scratch"
 systemctl daemon-reload
 systemctl enable -q bwha-lab-agent
 systemctl restart bwha-lab-agent
