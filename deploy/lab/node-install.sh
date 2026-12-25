@@ -100,7 +100,7 @@ UNIT
 fi
 
 # Pull ahead of time, so the first takeover does not wait for a download.
-(cd / && runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="$(runuser -u "$user" -- mktemp -d)" podman pull -q "$LITE_IMAGE")
+(cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME="$home" XDG_RUNTIME_DIR="$(runuser -u "$user" -- mktemp -d)" podman pull -q "$LITE_IMAGE")
 systemctl daemon-reload
 systemctl enable -q bwha-lab-agent
 systemctl restart bwha-lab-agent

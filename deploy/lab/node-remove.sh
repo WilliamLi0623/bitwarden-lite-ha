@@ -11,7 +11,7 @@ done
 systemctl daemon-reload
 if id "$user" >/dev/null 2>&1; then
   # Image layers belong to the user's mapped IDs, so let Podman delete them.
-  (cd / && runuser -u "$user" -- env HOME=/var/lib/bwha-lab XDG_RUNTIME_DIR="$(runuser -u "$user" -- mktemp -d)" podman system reset --force) || true
+  (cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME=/var/lib/bwha-lab XDG_RUNTIME_DIR="$(runuser -u "$user" -- mktemp -d)" podman system reset --force) || true
   pkill -KILL -u "$user" || true
   sleep 1
   userdel --remove "$user" 2>/dev/null || userdel "$user"
