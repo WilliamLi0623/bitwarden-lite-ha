@@ -81,6 +81,8 @@ CPUWeight=50
 [Install]
 WantedBy=multi-user.target
 UNIT
+# Writing over an existing file keeps its old mode.
+chmod 644 /etc/systemd/system/bwha-lab-agent.service
 
 if [ -z "${NO_TUNNEL:-}" ]; then
   install -m 755 cloudflared "$lib/cloudflared"
@@ -120,6 +122,7 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
+  chmod 644 /etc/systemd/system/bwha-lab-tunnel.service
 fi
 
 # Pull ahead of time, so the first takeover does not wait for a download. The
