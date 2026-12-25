@@ -7,12 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 lab="$WORK/gateway-lab" edge=http://127.0.0.1:8788
 say() { echo "deploy: $*"; }
-die() {
-  echo "deploy: FAILED $*" >&2
-  sudo journalctl -u bwha-lab-agent -n 60 --no-pager -o cat >&2 || true
-  sudo find /run/bwha-lab -maxdepth 3 -type f -print -exec tail -n 80 {} \; 2>/dev/null || true
-  exit 1
-}
+die() { echo "deploy: FAILED $*" >&2; sudo journalctl -u bwha-lab-agent -n 60 --no-pager -o cat >&2 || true; exit 1; }
 
 mkdir -p "$WORK/keys" "$WORK/stage"
 for name in a offline; do "$lab" keygen -identity "$WORK/keys/$name.key" -recipients "$WORK/keys/recipients"; done
