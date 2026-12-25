@@ -53,7 +53,9 @@ wait_active 1
 say "active under systemd with rootless Podman"
 
 network >"$WORK/network.after"
-diff "$WORK/network.before" "$WORK/network.after" || die 'the network configuration changed'
+if ! diff -u "$WORK/network.before" "$WORK/network.after"; then
+  die 'the network configuration changed'
+fi
 say 'firewall, forwarding, interfaces and routes are unchanged'
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8281/api/config)" = 404 ] || die 'an unsigned request was not refused'
 ss -ltnH 'sport = :8181 or sport = :8281' | awk '{print $4}' | grep -v '^127\.0\.0\.1:' && die 'a port is open beyond loopback'
