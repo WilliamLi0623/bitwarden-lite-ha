@@ -29,8 +29,7 @@
 - 创建场景对账器拒绝重复 `item_id` 和缺少对应 takeover 证据的历史。`tests/validate_plan.py`、Go 全套本地测试、Edge TypeScript 检查、shell/Node 语法检查均通过。
 - Edge 后端带 `-uplink-bps` 时明确拒绝无法执行的限速组合。自动接管失败会写入 `FAIL` 样本。官方客户端读审计只把 `read changed` 判为失败，正常 `read left` 记录不会误报。
 - 故障矩阵按脱敏 Linux 证据与 GitHub Actions 核验更新：F01–F06 双后端（`files` / `edge`）为 `PASS`，F07 为 `BLOCKED`（`files` 后端 PASS，但 `edge` 后端拒绝 `-uplink-bps`，在 [m0-gateway.yml](../.github/workflows/m0-gateway.yml) 中排除，不合并为双后端 PASS），其余用例保持 `NOT_RUN`。
-- 2026-12-24 本地主机上曾复现组合自动接管第三轮 `epoch 4` 超时；2026-12-25 修复容器状态仅读 stdout 与 Podman 隔离后，GitHub Actions `M0 automatic takeover` 4 个 runner batch（amd64/arm64 各 2 批，`51710220049`）、`M0 official clients`（`direct`/`gateway`/`two-factor`，`51710220095`）、`M0 gateway faults`（13/14，不含已排除的 `edge F07`，`51710220037`）与 `Lab node install`（amd64/arm64，`51712071505` / `51713454529`）均通过。
-- 跨架构恢复此前于 `main`（`025ccb0`，`51709249514`）通过，需在 `gateway-prototype` 分支补跑确认。
+- 2026-12-24 本地主机上曾复现组合自动接管第三轮 `epoch 4` 超时；2026-12-25 修复容器状态仅读 stdout、Podman 隔离与入口/部署脚本加固后，提交 `087f17f` 在 `gateway-prototype` 分支上全部 6 个 GitHub Actions 工作流均已通过：`Checks`（`51715943421`）、`M0 gateway faults`（13/13，不含已排除的 `edge F07`，`51715943510`）、`M0 official clients`（`direct`/`gateway`/`two-factor`，`51715943501`）、`M0 automatic takeover`（amd64/arm64 各 2 批，`51715943396`）、`Lab node install`（amd64/arm64，`51715943541`）以及 `M0 cross-arch restore`（四个方向，`51715941975`）。
 - 未运行真实 Cloudflare、真实 R2/DO、跨租户实机、官方桌面端或 Android。上述通过结果仅基于合成数据与本地模拟器，不构成真实 RPO、RTO 或跨租户验收。
 
 自动接管在单机实验中通过，见 [automatic-takeover.md](automatic-takeover.md)。接上入口 Worker 后再测 20 轮，p95 约 60 秒，见 [entry.md](entry.md)。
