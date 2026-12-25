@@ -27,6 +27,7 @@ fi
 
 id "$user" >/dev/null 2>&1 || useradd --system --create-home --home-dir "$home" --shell /usr/sbin/nologin "$user"
 grep -q "^$user:" /etc/subuid || usermod --add-subuids 700000-765535 --add-subgids 700000-765535 "$user"
+install -d -m 700 -o "$user" -g "$user" "$home/.config" "$home/.local" "$home/.local/share"
 
 install -m 755 gateway-lab "$lib/gateway-lab"
 install -d -m 750 -o root -g "$user" "$etc/secrets"
@@ -45,7 +46,7 @@ User=$user
 # Decrypted data only ever lives in this directory, which is in memory.
 RuntimeDirectory=bwha-lab
 RuntimeDirectoryMode=0700
-Environment=HOME=$home XDG_RUNTIME_DIR=/run/bwha-lab TMPDIR=/run/bwha-lab
+Environment=HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/share XDG_RUNTIME_DIR=/run/bwha-lab TMPDIR=/run/bwha-lab
 ExecStart=$lib/gateway-lab agent -edge $EDGE_URL -token $etc/secrets/node.token -identity $etc/secrets/node.key \\
   -recipients $etc/secrets/recipients -entry-key $etc/secrets/entry.key -env-file $etc/secrets/lite.env \\
   -config /run/bwha-lab/node -name bwha-lab-lite -engine podman -image $LITE_IMAGE \\
