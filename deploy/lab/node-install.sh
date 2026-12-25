@@ -90,6 +90,8 @@ ingress:
       httpHostHeader: ${ENTRY_HOST:-$TUNNEL_HOST}
   - service: http_status:404
 YML
+  chown root:"$user" "$etc/tunnel.yml"
+  chmod 640 "$etc/tunnel.yml"
   cat >/etc/systemd/system/bwha-lab-tunnel.service <<UNIT
 [Unit]
 Description=bitwarden-lite-ha lab tunnel
