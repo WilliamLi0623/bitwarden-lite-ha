@@ -72,9 +72,16 @@ pgrep -u bwha-lab -f 'dotnet|nginx' >/dev/null && die 'Lite outlived the agent'
 wait_active 2
 say 'recovered after the agent was killed'
 
-sudo bash "$WORK/stage/node-install.sh"
+sudo sh -c 'umask 077; exec bash "$1"' sh "$WORK/stage/node-install.sh" # as lab.sh runs it
 wait_active 3
 say 'installing again works'
+# Everything of the lab user must belong to one of the two services.
+stray=$(for pid in $(pgrep -u bwha-lab); do
+  sudo grep -q 'bwha-lab-\(agent\|tunnel\)\.service' "/proc/$pid/cgroup" 2>/dev/null || ps -ww -o pid=,args= -p "$pid" || true
+done)
+[ -z "$stray" ] || die "installing left processes behind: $stray"
+say 'no process is left outside the services'
+[ "$(stat -c %a /etc/systemd/system/bwha-lab-agent.service)" = 644 ] || die 'the unit file is not world-readable'
 
 sudo bash "$here/node-remove.sh"
 id bwha-lab 2>/dev/null && die 'the user is still there'

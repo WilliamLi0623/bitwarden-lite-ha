@@ -64,6 +64,8 @@ type fakeLite struct {
 	mu      sync.Mutex
 	dir     string
 	onStart func(dir string) error
+	hang    atomic.Bool  // Start never finishes
+	gaveUp  atomic.Int64 // how long the last hanging Start was allowed to take
 	status  atomic.Int64 // answer to writes, 200 by default
 	starts  atomic.Int64
 }
@@ -99,8 +101,14 @@ func newFakeLite(t *testing.T) *fakeLite {
 	return f
 }
 
-func (f *fakeLite) Start(_ context.Context, dir string) error {
+func (f *fakeLite) Start(ctx context.Context, dir string) error {
 	f.starts.Add(1)
+	if f.hang.Load() {
+		began := time.Now()
+		<-ctx.Done()
+		f.gaveUp.Store(int64(time.Since(began)))
+		return ctx.Err()
+	}
 	if f.onStart != nil {
 		if err := f.onStart(dir); err != nil {
 			return err
@@ -407,5 +415,38 @@ func TestBrokenCandidateStepsAside(t *testing.T) {
 			}
 			healthy.expect("GET", "/api/sync", "", 200, "seed")
 		})
+	}
+}
+
+func TestSlowCandidateGivesUpWithinItsStartWindow(t *testing.T) {
+	c := newCluster(t)
+	b := c.prepare("b")
+	b.hang.Store(true)
+	b.config.StartTimeout = 300 * time.Millisecond
+	b.run()
+	c.wait("b to try", func(s edge.Status) bool { return s.Owner == "b" })
+	healthy := c.prepare("c").run()
+	started := time.Now()
+	c.waitActive("c")
+	if waited := time.Since(started); waited >= ticket {
+		t.Fatalf("the healthy node waited %v for the slow one", waited)
+	}
+	healthy.expect("GET", "/api/sync", "", 200, "seed")
+}
+
+func TestStartWindowEndsWithTheTicket(t *testing.T) {
+	c := newCluster(t)
+	b := c.prepare("b")
+	b.hang.Store(true)
+	b.run()
+	deadline := time.Now().Add(ticket + 5*time.Second)
+	for b.gaveUp.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the candidate kept starting Lite after its ticket had run out")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if took := time.Duration(b.gaveUp.Load()); took > ticket {
+		t.Fatalf("Lite was given %v to start, but the ticket lasts %v", took, ticket)
 	}
 }

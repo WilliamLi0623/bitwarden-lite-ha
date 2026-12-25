@@ -3,6 +3,9 @@
 # repeat. It adds packages, one user and two services. It does not touch the
 # firewall, routing, kernel settings or any existing service.
 set -euo pipefail
+# The caller unpacks secrets under a tight umask. Units and package files must
+# stay readable; every secret below gets its mode set explicitly.
+umask 022
 cd "$(dirname "$0")"
 . ./node.env # NODE EDGE_URL LITE_IMAGE, and TUNNEL_ID TUNNEL_HOST unless NO_TUNNEL
 user=bwha-lab etc=/etc/bwha-lab lib=/usr/local/lib/bwha-lab home=/var/lib/bwha-lab
@@ -22,10 +25,12 @@ touch "$etc/installed-by-lab"
 if [ -n "$missing" ]; then
   apt-get update -q
   # Remember exactly what this adds, so removal takes away nothing else.
-  planned=$(apt-get -s install --no-install-recommends $missing | awk '/^Inst /{print $2}')
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
+  # A version in brackets marks an upgrade of something that was already here.
+  planned=$(apt-get -s install --no-install-recommends $missing | awk '/^Inst / && $3 !~ /^\[/{print $2}')
+  # Written before installing: an interrupted run must not lose the record.
   { cat "$etc/installed-by-lab"; printf '%s\n' "$planned"; } | awk 'NF && !seen[$0]++' >"$etc/installed-by-lab.tmp"
   mv "$etc/installed-by-lab.tmp" "$etc/installed-by-lab"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
 fi
 
 id "$user" >/dev/null 2>&1 || useradd --system --create-home --home-dir "$home" --shell /usr/sbin/nologin "$user"
@@ -69,12 +74,15 @@ TimeoutStopSec=60
 Restart=always
 RestartSec=5
 MemoryMax=${MEMORY_MAX:-800M}
+MemorySwapMax=${MEMORY_SWAP_MAX:-infinity}
 OOMScoreAdjust=500
 CPUWeight=50
 
 [Install]
 WantedBy=multi-user.target
 UNIT
+# Writing over an existing file keeps its old mode.
+chmod 644 /etc/systemd/system/bwha-lab-agent.service
 
 if [ -z "${NO_TUNNEL:-}" ]; then
   install -m 755 cloudflared "$lib/cloudflared"
@@ -104,6 +112,7 @@ ExecStart=$lib/cloudflared --config $etc/tunnel.yml tunnel run
 Restart=always
 RestartSec=5
 MemoryMax=120M
+MemorySwapMax=120M
 OOMScoreAdjust=500
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -113,20 +122,30 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
+  chmod 644 /etc/systemd/system/bwha-lab-tunnel.service
 fi
 
 # Pull ahead of time, so the first takeover does not wait for a download. The
 # first start with this user mapping also copies the image layers, which takes
 # up to half a minute, so do that now too.
 scratch=$(runuser -u "$user" -- mktemp -d)
-trap 'rm -rf "${scratch:-}"' EXIT
+# Rootless Podman leaves a process behind that holds its namespaces. The file
+# with its PID belongs to the lab user, so that user sends the signal.
+cleanup() {
+  [ -n "${scratch:-}" ] || return 0
+  # Read as that user too, and only a little: the file could be anything.
+  pid=$(runuser -u "$user" -- head -c 16 "$scratch/libpod/tmp/pause.pid" 2>/dev/null </dev/null || true)
+  case "$pid" in ''|0|1|*[!0-9]*) ;; *) runuser -u "$user" -- kill -- "$pid" 2>/dev/null || true ;; esac
+  rm -rf "$scratch"; scratch=''
+}
+trap cleanup EXIT
 as_user() {
   (cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME="$home" \
     XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_RUNTIME_DIR="$scratch" "$@")
 }
 as_user podman pull -q "$LITE_IMAGE"
 as_user podman run --rm --userns keep-id --cgroups disabled --network none --entrypoint /bin/true "$LITE_IMAGE"
-rm -rf "$scratch"
+cleanup
 systemctl daemon-reload
 systemctl enable -q bwha-lab-agent
 systemctl restart bwha-lab-agent

@@ -20,8 +20,11 @@ cloudflared_version=2026.12.0
 declare -A cloudflared_sum=(
   [amd64]=55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
   [arm64]=113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373)
-nodes='a b c'
+all='a b c'
+nodes="${LAB_NODES:-$all}" # LAB_NODES="b" acts on one node only
 bucket=bwha-lab-bundles
+# The same list that node-install.sh installs, so the preview cannot fall behind.
+packages() { sed -n "s/^wanted='\(.*\)'\$/\1/p" "$here/node-install.sh"; }
 host() { local name="HOST_${1^^}"; echo "${!name}"; }
 origin() { echo "bwlab-$1.$DOMAIN"; }
 remote() { ssh -o BatchMode=yes -o ConnectTimeout=10 "root@$(host "$1")" "${@:2}"; }
@@ -43,7 +46,7 @@ require_lab_env() {
     esac
   done
   [ "${ENTRY_HOST,,}" != "${COORDINATOR_HOST,,}" ] || { echo "lab.env: ENTRY_HOST and COORDINATOR_HOST must differ" >&2; exit 1; }
-  for node in $nodes; do
+  for node in $all; do
     o=$(origin "$node")
     if [ "${ENTRY_HOST,,}" = "${o,,}" ] || [ "${COORDINATOR_HOST,,}" = "${o,,}" ]; then
       echo "lab.env: ENTRY_HOST/COORDINATOR_HOST collides with origin $o" >&2; exit 1
@@ -54,6 +57,15 @@ require_lab_env() {
   fi
 }
 require_lab_env
+# Keys and Workers describe the whole cluster, so a subset is only for nodes.
+case "${LAB_NODES:+${1:-}}" in ''|plan|nodes|status|remove) ;; *)
+  echo "LAB_NODES works with plan, nodes, status and remove only" >&2; exit 1 ;; esac
+[ -n "${nodes// /}" ] || { echo "LAB_NODES names no node" >&2; exit 1; }
+for node in $nodes; do
+  case " $all " in *" $node "*) ;; *) echo "LAB_NODES: unknown node $node" >&2; exit 1 ;; esac
+done
+# Whether this run covers the whole cluster, in whatever order it was named.
+whole=1; for node in $all; do case " $nodes " in *" $node "*) ;; *) whole=0 ;; esac; done
 
 case "${1:-}" in
 plan)
@@ -64,7 +76,8 @@ plan)
   for node in $nodes; do
     echo "Node $node, $(host "$node"):"
     remote "$node" 'echo "  now           $(hostname), $(uname -m), $(free -m | awk "/^Mem/{print \$7}") MB available"
-      echo "  packages      $(apt-get -s install --no-install-recommends podman crun passt uidmap sqlite3 | awk "/^Inst/{print \$2}" | tr "\n" " ")"
+      missing=$(for p in '"$(packages)"'; do dpkg-query -W -f "\${Status}" "$p" 2>/dev/null | grep -q "ok installed" || echo "$p"; done)
+      echo "  packages      $([ -z "$missing" ] || apt-get -s install --no-install-recommends $missing | awk "/^Inst / && \$3 !~ /^\[/{print \$2}" | tr "\n" " ")"
       ss -ltnH "sport = :8281 or sport = :8181" | sed "s/^/  PORT IN USE   /"'
     echo "  adds          user bwha-lab, /etc/bwha-lab, /usr/local/lib/bwha-lab, /var/lib/bwha-lab"
     echo "  services      bwha-lab-agent, bwha-lab-tunnel (loopback ports 8181 and 8281)"
@@ -137,9 +150,12 @@ nodes)
     printf '%s\n' "BW_DOMAIN=$ENTRY_HOST" BW_INSTALLATION_ID=11111111-1111-4111-8111-111111111111 \
       BW_INSTALLATION_KEY=synthetic globalSettings__pushRelayBaseUri= >"$stage/lite.env"
     tunnel=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).TunnelID' "$work/keys/tunnel-$node.json")
-    # The 1 GiB lab hosts need the larger limit to finish Lite migrations.
-    limit=800M
-    printf '%s\n' "MEMORY_MAX=$limit" "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
+    # On the 1 GB hosts Lite did not finish starting under a 600 MB limit, and
+    # under 800 MB it needs swap. So bound the swap there instead. That caps
+    # what the lab can take; it does not keep other services out of swap.
+    small=$(remote "$node" "awk '/^MemTotal/{print (\$2 < 2000000)}' /proc/meminfo")
+    [ "$small" = 0 ] && swap=infinity || swap=600M
+    printf '%s\n' MEMORY_MAX=800M "MEMORY_SWAP_MAX=$swap" "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
       "ENTRY_HOST=$ENTRY_HOST" "TUNNEL_ID=$tunnel" "TUNNEL_HOST=$(origin "$node")" >"$stage/node.env"
     tar -C "$stage" -cf - . | remote "$node" 'set -e; umask 077; dir=$(mktemp -d); trap "rm -rf $dir" EXIT; tar -C "$dir" -xf -; bash "$dir/node-install.sh"'
     rm -rf "$stage"
@@ -170,13 +186,20 @@ remove)
   for node in $nodes; do
     remote "$node" 'bash -s' <"$here/node-remove.sh" || echo "warning: could not remove lab from node $node ($(host "$node"))" >&2
   done
-  wrangler delete --env lab --config entry/wrangler.jsonc --force || true
-  wrangler delete --env lab --config coordinator/wrangler.jsonc --force || true
+  # The Workers are shared: they stay while only some nodes are removed.
+  if [ "$whole" = 1 ]; then
+    wrangler delete --env lab --config entry/wrangler.jsonc --force || true
+    wrangler delete --env lab --config coordinator/wrangler.jsonc --force || true
+  fi
   for node in $nodes; do
     cloudflared tunnel delete --force "bwha-lab-$node" || true
     rm -f "$work/keys/dns-$node.routed"
   done
-  echo "Left for you: empty and delete the R2 bucket $bucket, and the DNS records of the three tunnels." ;;
+  if [ "$whole" = 1 ]; then
+    echo "Left for you: empty and delete the R2 bucket $bucket, and the DNS records of the three tunnels."
+  else
+    echo "Left for you: the DNS records of the removed tunnels. The Workers and the R2 bucket $bucket are still in use."
+  fi ;;
 
 *) sed -n '2,10p' "$0"; exit 2 ;;
 esac

@@ -80,6 +80,7 @@ func main() {
 	image := flags.String("image", "", "agent: Lite image pinned by digest")
 	envFile := flags.String("env-file", "", "agent: Lite settings")
 	poll := flags.Duration("poll", 10*time.Second, "agent: how often a standby checks the cluster")
+	startTimeout := flags.Duration("start-timeout", 0, "agent: give up starting Lite earlier than the recovery ticket allows")
 	flags.Parse(os.Args[2:])
 	if os.Args[1] == "keygen" {
 		keygen(*identityPath, *recipientsPath)
@@ -238,7 +239,7 @@ func main() {
 		check(agent.New(agent.Config{
 			Client: cloud.Client, Identities: loadIdentities(*identityPath), Recipients: loadRecipients(*recipientsPath),
 			Lite:     agent.Container{Engine: *engine, Name: *name, Image: *image, Port: port, EnvFile: *envFile},
-			Upstream: target, Listen: *listen, WorkDir: *config, Poll: *poll, EntryKey: secret,
+			Upstream: target, Listen: *listen, WorkDir: *config, Poll: *poll, StartTimeout: *startTimeout, EntryKey: secret,
 			Log: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
 		}).Run(stop))
 

@@ -45,7 +45,10 @@ type Config struct {
 	EntryKey   []byte   // shared with the entry; nil accepts unsigned requests (lab only)
 	WorkDir    string   // owned by the agent; holds decrypted data while active
 	Poll       time.Duration
-	Log        *slog.Logger
+	// Lite gets as long to start as the recovery ticket lasts, since the claim
+	// is gone after that. This can only shorten it.
+	StartTimeout time.Duration
+	Log          *slog.Logger
 }
 
 type Agent struct {
@@ -54,6 +57,8 @@ type Agent struct {
 	// The newest published bundle, still encrypted, and known to open here.
 	head   coordinator.Version
 	sealed []byte
+	// When the recovery ticket of the current claim runs out, if known.
+	ticketUntil time.Time
 	// Receives once if the listener fails.
 	stopped <-chan error
 }
@@ -100,6 +105,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.Log.Warn("stepped down", "epoch", id.Epoch, "reason", err)
 		if !served && runCtx.Err() == nil {
 			// Something is wrong on this node, so let another one try first.
+			// Do not keep a half-started Lite and its decrypted data meanwhile.
+			if err := a.clear(); err != nil {
+				return err
+			}
 			a.sleep(runCtx, 2*a.Poll)
 		}
 	}
@@ -186,8 +195,13 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	if left := time.Duration(max(status.LeaseLeftMS, status.TicketLeftMS)) * time.Millisecond; left > 0 {
 		return coordinator.Identity{}, min(left, a.Poll)
 	}
-	id, err := a.Client.Claim(boot, a.head)
+	asked := time.Now()
+	id, ticket, err := a.Client.ClaimTicket(boot, a.head)
 	if err == nil {
+		a.ticketUntil = time.Time{}
+		if ticket > 0 {
+			a.ticketUntil = asked.Add(ticket)
+		}
 		a.Log.Warn("claimed", "epoch", id.Epoch, "seq", a.head.Seq, "after", status.Owner)
 		return id, 0
 	}
@@ -251,8 +265,14 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 		return false, err
 	}
 	restored := time.Now()
-	// Small cross-tenant hosts can spend several minutes applying Lite migrations.
-	startCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	window := 2 * time.Minute // for a coordinator that does not say
+	if !a.ticketUntil.IsZero() {
+		window = time.Until(a.ticketUntil)
+	}
+	if a.StartTimeout > 0 && a.StartTimeout < window {
+		window = a.StartTimeout
+	}
+	startCtx, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
 	if err := a.Lite.Start(startCtx, dir); err != nil {
 		return false, fmt.Errorf("start Lite: %w", err)
