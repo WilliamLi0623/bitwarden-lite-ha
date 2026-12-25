@@ -15,7 +15,7 @@ if ss -ltnH "sport = :$port or sport = :8181" | grep -q . && ! systemctl is-acti
   echo "port $port or 8181 is already in use" >&2; exit 1
 fi
 
-wanted='podman crun passt uidmap sqlite3 ca-certificates'
+wanted='podman crun passt slirp4netns uidmap sqlite3 ca-certificates'
 missing=$(for p in $wanted; do dpkg-query -W -f '${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || echo "$p"; done)
 install -d -m 755 "$etc" "$lib"
 touch "$etc/installed-by-lab"

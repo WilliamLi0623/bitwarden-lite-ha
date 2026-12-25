@@ -78,6 +78,7 @@ func (d Container) Start(ctx context.Context, dir string) error {
 			return err
 		}
 		args = append(args, "--userns", "keep-id", "--user", fmt.Sprintf("%d:%d", uid, gid), "--cgroups", "disabled",
+			"--network", "slirp4netns",
 			"--security-opt", "no-new-privileges", "--cap-drop", "all", "--log-driver", "k8s-file", "--log-opt", "max-size=10mb",
 			"--volume", logs+":/var/log/bitwarden", "--tmpfs", "/tmp:rw,mode=1777")
 	} else {
