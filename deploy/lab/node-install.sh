@@ -67,10 +67,12 @@ ExecStart=$lib/gateway-lab agent -edge $EDGE_URL -token $etc/secrets/node.token 
   -recipients $etc/secrets/recipients -entry-key $etc/secrets/entry.key -env-file $etc/secrets/lite.env \\
   -config /run/bwha-lab/node -name bwha-lab-lite -engine podman -image $LITE_IMAGE \\
   -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port
-# Stopping also stops Lite, which runs in this service's own process group.
-KillMode=control-group
+# A stop signals the agent alone. It lets running requests finish (40 s at
+# most), hands the cluster over and stops Lite itself. Whatever is left in
+# the service's group once the agent is gone, also after a crash, is killed.
+KillMode=mixed
 KillSignal=SIGTERM
-TimeoutStopSec=60
+TimeoutStopSec=100
 Restart=always
 RestartSec=5
 MemoryMax=${MEMORY_MAX:-800M}

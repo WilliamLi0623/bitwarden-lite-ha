@@ -66,6 +66,7 @@ type fakeLite struct {
 	onStart func(dir string) error
 	hang    atomic.Bool  // Start never finishes
 	gaveUp  atomic.Int64 // how long the last hanging Start was allowed to take
+	delay   atomic.Int64 // how long a write takes
 	status  atomic.Int64 // answer to writes, 200 by default
 	starts  atomic.Int64
 }
@@ -87,6 +88,7 @@ func newFakeLite(t *testing.T) *fakeLite {
 		}
 		if r.Method == http.MethodPost {
 			body, _ := io.ReadAll(r.Body)
+			time.Sleep(time.Duration(f.delay.Load()))
 			if _, err := sqlite(dir, fmt.Sprintf("INSERT INTO item VALUES('%s')", body)); err != nil {
 				w.WriteHeader(500)
 				return
@@ -449,4 +451,24 @@ func TestStartWindowEndsWithTheTicket(t *testing.T) {
 	if took := time.Duration(b.gaveUp.Load()); took > ticket {
 		t.Fatalf("Lite was given %v to start, but the ticket lasts %v", took, ticket)
 	}
+}
+
+func TestPlannedStopFinishesTheWriteThatIsRunning(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a").run()
+	c.waitActive("a")
+	a.delay.Store(int64(1500 * time.Millisecond))
+	status := make(chan int, 1)
+	go func() {
+		code, _ := a.do("POST", "/api/ciphers", "slow")
+		status <- code
+	}()
+	time.Sleep(400 * time.Millisecond) // the write is now inside Lite
+	a.stop()
+	if code := <-status; code != 200 {
+		t.Fatalf("the running write ended with %d", code)
+	}
+	b := c.prepare("b").run()
+	c.waitActive("b")
+	b.expect("GET", "/api/sync", "", 200, "seed,slow")
 }

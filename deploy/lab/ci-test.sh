@@ -83,6 +83,25 @@ done)
 say 'no process is left outside the services'
 [ "$(stat -c %a /etc/systemd/system/bwha-lab-agent.service)" = 644 ] || die 'the unit file is not world-readable'
 
+# A planned stop must signal the agent alone, so that Lite can still answer the
+# requests that are running. A stand-in process inside the service shows which
+# signal the others get: it notes a SIGTERM, and can do nothing about a SIGKILL.
+sudo rm -f /tmp/bwha-canary.term
+sudo setsid runuser -u bwha-lab -- bash -c 'trap "touch /tmp/bwha-canary.term; exit 0" TERM; while :; do sleep 0.2; done # bwha-canary' </dev/null >/dev/null 2>&1 &
+sleep 1
+canary=$(pgrep -u bwha-lab -f 'bwha-canary' | head -1)
+[ -n "$canary" ] || die 'the stand-in process did not start'
+echo "$canary" | sudo tee /sys/fs/cgroup/system.slice/bwha-lab-agent.service/cgroup.procs >/dev/null
+sudo systemctl stop bwha-lab-agent
+sleep 1
+sudo test ! -e /tmp/bwha-canary.term || die 'a planned stop sent SIGTERM to every process, not only to the agent'
+pgrep -u bwha-lab >/dev/null && die "a planned stop left processes behind: $(pgrep -u bwha-lab -a)"
+sudo journalctl -u bwha-lab-agent -o cat --since '-2 min' | grep -q '"reason":"asked to stop"' || die 'the agent did not step down by itself'
+[ "$(systemctl show bwha-lab-agent -p Result --value)" = success ] || die "the stop ended as $(systemctl show bwha-lab-agent -p Result --value)"
+say 'a planned stop signals the agent alone and leaves nothing behind'
+sudo systemctl start bwha-lab-agent
+wait_active 4
+
 sudo bash "$here/node-remove.sh"
 id bwha-lab 2>/dev/null && die 'the user is still there'
 for path in /etc/bwha-lab /usr/local/lib/bwha-lab /var/lib/bwha-lab /run/bwha-lab /etc/systemd/system/bwha-lab-agent.service; do
