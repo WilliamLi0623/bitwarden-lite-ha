@@ -22,18 +22,16 @@
 
 真实 Cloudflare 验证（变更清单见 [real-lab.md](real-lab.md)，尚未执行）、跨租户实机、恢复包签名和部署 CLI。
 
-## 2026-12-24 修复与验证
+## 2026-12-24 至 2026-12-25 修复与验证
 
 - Agent 和 Gateway 在接管、提交前都拒绝与已发布 `head.Keys` 不一致的收件人集合。显式 `gateway-lab rekey` 保持为密钥集合变化的单独路径。
-- Gateway 允许计划 v1 的主密码变更 `POST /api/accounts/password` 作为受保护写入，未知变体仍保持拒绝。
+- Gateway 允许计划 v1 的主密码变更 `POST /api/accounts/password` 作为受保护写入，未知变体仍保持拒绝。入口 Worker 额外拒绝外部客户端直接访问 `/.bwha/` 内部路径。
 - 创建场景对账器拒绝重复 `item_id` 和缺少对应 takeover 证据的历史。`tests/validate_plan.py`、Go 全套本地测试、Edge TypeScript 检查、shell/Node 语法检查均通过。
 - Edge 后端带 `-uplink-bps` 时明确拒绝无法执行的限速组合。自动接管失败会写入 `FAIL` 样本。官方客户端读审计只把 `read changed` 判为失败，正常 `read left` 记录不会误报。
-- 故障矩阵已按脱敏 Linux 证据更新：F01–F06 为 `PASS`，F07 为 `BLOCKED`，其余用例继续保持 `NOT_RUN`。F07 的 files 测量有结果，但 Edge 限速测量被明确拒绝，不能合并为 PASS。
-- 自动接管组合实验保留了 kill/freeze 的 PASS 样本和后续失败样本，整体不标记为通过。独立 unreachable 实验通过，组合失败原因仍未解析。
-- 失败序列已缩小：第三轮撤掉 epoch 3 owner 后，agent-a 获得 epoch 4 claim，但在实验窗口内没有出现 `active` 记录，客户端持续收到 503。Lite 未就绪、容器状态和候选进程阻塞的具体原因仍未区分，保持 `UNRESOLVED`。
-- 自动接管结果记录已修复：后续轮次失败会追加独立 `FAIL` 样本，不再覆盖上一轮已完成的 `PASS` 样本。
-- x366li-stuff Linux 主机上的 Go 全套测试、race 测试、Edge TypeScript 检查通过。自动接管、官方 CLI/Web、两步登录和 files/Edge 故障矩阵已按实验记录验证；真实 Cloudflare 与跨架构实机仍未运行。
-- 未运行真实 Lite、真实 R2/DO、官方桌面端或 Android。上述通过结果不构成真实 RPO、RTO 或跨租户验收。
+- 故障矩阵按脱敏 Linux 证据与 GitHub Actions 核验更新：F01–F06 双后端（`files` / `edge`）为 `PASS`，F07 为 `BLOCKED`（`files` 后端 PASS，但 `edge` 后端拒绝 `-uplink-bps`，在 [m0-gateway.yml](../.github/workflows/m0-gateway.yml) 中排除，不合并为双后端 PASS），其余用例保持 `NOT_RUN`。
+- 2026-12-24 本地主机上曾复现组合自动接管第三轮 `epoch 4` 超时；2026-12-25 修复容器状态仅读 stdout 与 Podman 隔离后，GitHub Actions `M0 automatic takeover` 4 个 runner batch（amd64/arm64 各 2 批，`51710220049`）、`M0 official clients`（`direct`/`gateway`/`two-factor`，`51710220095`）、`M0 gateway faults`（13/14，不含已排除的 `edge F07`，`51710220037`）与 `Lab node install`（amd64/arm64，`51712071505` / `51713454529`）均通过。
+- 跨架构恢复此前于 `main`（`025ccb0`，`51709249514`）通过，需在 `gateway-prototype` 分支补跑确认。
+- 未运行真实 Cloudflare、真实 R2/DO、跨租户实机、官方桌面端或 Android。上述通过结果仅基于合成数据与本地模拟器，不构成真实 RPO、RTO 或跨租户验收。
 
 自动接管在单机实验中通过，见 [automatic-takeover.md](automatic-takeover.md)。接上入口 Worker 后再测 20 轮，p95 约 60 秒，见 [entry.md](entry.md)。
 

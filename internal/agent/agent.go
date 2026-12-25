@@ -74,27 +74,46 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
 	stopped := make(chan error, 1)
-	go func() { stopped <- server.Serve(listener) }()
+	serveDone := make(chan struct{})
+	var serveErr error
+	go func() {
+		serveErr = server.Serve(listener)
+		stopped <- serveErr
+		close(serveDone)
+		cancelRun()
+	}()
 	defer server.Close()
 	a.stopped = stopped
-	for ctx.Err() == nil {
+	for runCtx.Err() == nil {
 		// Never reuse what an earlier run left behind, whoever started it.
 		if err := a.clear(); err != nil {
 			return err
 		}
-		id, err := a.standby(ctx)
+		id, err := a.standby(runCtx)
 		if err != nil {
 			break
 		}
-		served, err := a.lead(ctx, id)
+		served, err := a.lead(runCtx, id)
 		a.Log.Warn("stepped down", "epoch", id.Epoch, "reason", err)
-		if !served && ctx.Err() == nil {
+		if !served && runCtx.Err() == nil {
 			// Something is wrong on this node, so let another one try first.
-			a.sleep(ctx, 2*a.Poll)
+			a.sleep(runCtx, 2*a.Poll)
 		}
 	}
-	return a.clear()
+	clearErr := a.clear()
+	if ctx.Err() == nil {
+		select {
+		case <-serveDone:
+			if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				return errors.Join(fmt.Errorf("gateway listener stopped: %w", serveErr), clearErr)
+			}
+		default:
+		}
+	}
+	return clearErr
 }
 
 func (a *Agent) clear() error {

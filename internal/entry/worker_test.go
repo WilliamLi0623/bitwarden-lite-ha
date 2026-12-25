@@ -180,6 +180,13 @@ func TestEntryWorker(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses internal health path from clients", func(t *testing.T) {
+		before := a.calls.Load()
+		if code, _, _ := do("GET", "/.bwha/health"); code != 404 || a.calls.Load() != before {
+			t.Fatalf("got %d", code)
+		}
+	})
+
 	t.Run("sends a write only once", func(t *testing.T) {
 		before := a.calls.Load()
 		a.run(drop)
@@ -202,14 +209,22 @@ func TestEntryWorker(t *testing.T) {
 	})
 
 	t.Run("lets go of a frozen owner", func(t *testing.T) {
+		reached := make(chan struct{})
 		thaw := make(chan struct{})
 		defer close(thaw)
-		a.run(func(http.ResponseWriter, *http.Request) { <-thaw })
+		a.run(func(http.ResponseWriter, *http.Request) {
+			close(reached)
+			<-thaw
+		})
 		defer a.app.Store(nil)
 		started := time.Now()
 		done := make(chan int, 1)
 		go func() { code, _, _ := do("POST", "/api/ciphers"); done <- code }()
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-reached:
+		case <-time.After(5 * time.Second):
+			t.Fatal("frozen request never reached the owner")
+		}
 		if err := first.Resign(); err != nil {
 			t.Fatal(err)
 		}

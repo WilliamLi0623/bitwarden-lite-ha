@@ -153,7 +153,8 @@ def self_test() -> int:
     def incomplete(r): r["evidence_complete"] = False
     def truncated(r): del r["restored"]
     def missing_takeover(r): r["takeovers"] = []
-    for mutate in (incomplete, truncated, missing_takeover):
+    invalid = (incomplete, truncated, missing_takeover)
+    for mutate in invalid:
         run = copy.deepcopy(sample())
         mutate(run)
         try:
@@ -164,7 +165,7 @@ def self_test() -> int:
     for failure in failures:
         print("FAIL", failure)
     if not failures:
-        print(f"PASS self-test: 1 valid, {len(bad)} faulty, 2 invalid histories")
+        print(f"PASS self-test: 1 valid, {len(bad)} faulty, {len(invalid)} invalid histories")
     return 1 if failures else 0
 
 

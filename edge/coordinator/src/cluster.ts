@@ -148,7 +148,7 @@ export class Cluster extends DurableObject<Env> implements EntryApi {
       const last = this.lastEviction();
       if (last && now - last.at < EVICTION_PAUSE_MS) return no("too_soon");
       this.sql.exec("INSERT INTO eviction VALUES (?, ?, ?)", epoch, c.owner_node, now);
-      this.sql.exec("UPDATE cluster SET phase = 'EVICTED', lease_until = ?", now + wait);
+      this.sql.exec("UPDATE cluster SET phase = 'EVICTED', lease_until = ?", Math.min(c.lease_until, now + wait));
       return { ok: true };
     });
   }

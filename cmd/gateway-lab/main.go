@@ -300,18 +300,32 @@ func requireSame(ctx context.Context, source checkpoint.Source, from remote, hea
 			log.Fatalf("live vault differs from published seq %d; pass -identity to see where", head.Seq)
 		}
 		bundle := openVersion(ctx, from, head, identityPath)
-		tmp, err := os.MkdirTemp("", "bwha-compare-")
+		changed, err := diffAgainstBundle(ctx, source, bundle)
 		check(err)
-		restored := checkpoint.Source{Dir: filepath.Join(tmp, "x")}
-		check(bundle.WriteDir(restored.Dir))
-		before, err := restored.Parts(ctx)
-		check(err)
-		after, err := source.Parts(ctx)
-		check(err)
-		fmt.Printf("live vault differs from published seq %d in %v\n", head.Seq, checkpoint.Changed(before, after))
-		os.RemoveAll(tmp)
+		fmt.Printf("live vault differs from published seq %d in %v\n", head.Seq, changed)
 		os.Exit(1)
 	}
+}
+
+func diffAgainstBundle(ctx context.Context, source checkpoint.Source, bundle checkpoint.Bundle) ([]string, error) {
+	tmp, err := os.MkdirTemp("", "bwha-compare-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	restored := checkpoint.Source{Dir: filepath.Join(tmp, "x")}
+	if err := bundle.WriteDir(restored.Dir); err != nil {
+		return nil, err
+	}
+	before, err := restored.Parts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	after, err := source.Parts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return checkpoint.Changed(before, after), nil
 }
 
 func loadRecipients(path string) *checkpoint.Recipients {

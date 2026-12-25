@@ -19,15 +19,17 @@
 
 ## 主机上的保护
 
+- `lab.sh` 拒绝指向不含 `lab` 标记的域名或重复主机地址（F46），且不会覆盖已有 DNS 记录。
 - 解密后的数据只放在内存文件系统，服务停止后消失。系统启用了交换分区时，内存内容仍可能被换出。
-- 小内存主机上，实验程序上限 600 MB，内存不足时先被终止。
+- 小内存主机（总内存 < 2 GB）上，`bwha-lab-agent` 上限 600 MB（较大主机 800 MB），`bwha-lab-tunnel` 另设上限 120 MB，内存不足时先被终止。
+- 隧道入口将 `originRequest.httpHostHeader` 固定为 `ENTRY_HOST`，避免内部隧道子域名泄露到 OIDC 发现文档或跳转链接中。
 - 停止服务会连同 Lite 一起停掉。
 
 ## 验证
 
-[运行 51712071505](https://github.com/WilliamLi0623/bitwarden-lite-ha/actions/runs/51712071505)，提交 `c7d1d28`，在 GitHub 的一次性 Ubuntu 24.04 机器上，amd64 和 arm64 都通过：安装后能接管，防火墙、转发、网卡和路由不变，端口只在本机监听，磁盘上没有解密后的数据库，强杀后恢复，重复安装正常，卸载后不留文件和用户。当主时内存峰值 430 至 437 MB。
+[运行 51712071505](https://github.com/WilliamLi0623/bitwarden-lite-ha/actions/runs/51712071505)（提交 `c7d1d28`）与 [运行 51713454529](https://github.com/WilliamLi0623/bitwarden-lite-ha/actions/runs/51713454529)（提交 `a3e27c6`），在 GitHub 的一次性 Ubuntu 24.04 机器上，amd64 和 arm64 都通过：安装后能接管，防火墙、转发、网卡和路由不变，端口只在本机监听，磁盘上没有解密后的数据库，强杀后恢复，重复安装正常，卸载后不留文件和用户。当主时内存峰值 430 至 437 MB。
 
-目标主机是 Debian 13，Podman 版本不同，Tunnel 部分也没有在 CI 中测过。
+目标主机是 Debian 13，Podman 版本不同，Tunnel 部分也没有在 CI 中测过。另外 `Lab seed` 制品仅保留 1 天，执行 `lab.sh seed` 前如已过期需先重跑一次 `Lab seed`。
 
 ## 用量估算
 

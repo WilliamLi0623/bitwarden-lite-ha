@@ -10,6 +10,9 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
+case "${1:-}" in
+  ""|-h|--help) sed -n '2,10p' "$0"; exit 2 ;;
+esac
 . "$here/lab.env"
 work="$root/runs/lab"
 image=ghcr.io/bitwarden/lite@sha256:6cbb03e10bf4ec85e92bc3fa39e94d9e90e8ea7cdd68e427340c67c50441e8a9
@@ -21,10 +24,36 @@ nodes='a b c'
 bucket=bwha-lab-bundles
 host() { local name="HOST_${1^^}"; echo "${!name}"; }
 origin() { echo "bwlab-$1.$DOMAIN"; }
-remote() { ssh -o BatchMode=yes "root@$(host "$1")" "${@:2}"; }
+remote() { ssh -o BatchMode=yes -o ConnectTimeout=10 "root@$(host "$1")" "${@:2}"; }
 wrangler() { (cd "$root/edge" && node node_modules/wrangler/bin/wrangler.js "$@"); }
 digest() { tr -d '\r\n' <"$1" | sha256sum | cut -d' ' -f1; }
 hex_key() { [ -e "$1" ] || (umask 077; openssl rand -hex 32 >"$1"); }
+
+# Refuse to point the lab scripts at non-lab or duplicate targets (F46).
+require_lab_env() {
+  local name value o
+  for name in DOMAIN ENTRY_HOST COORDINATOR_HOST HOST_A HOST_B HOST_C; do
+    [ -n "${!name:-}" ] || { echo "lab.env: $name is required" >&2; exit 1; }
+  done
+  for name in ENTRY_HOST COORDINATOR_HOST; do
+    value="${!name}"
+    case "${value,,}" in
+      *lab*."${DOMAIN,,}") ;;
+      *) echo "refusing non-lab hostname $name=$value (must include 'lab' under .$DOMAIN)" >&2; exit 1 ;;
+    esac
+  done
+  [ "${ENTRY_HOST,,}" != "${COORDINATOR_HOST,,}" ] || { echo "lab.env: ENTRY_HOST and COORDINATOR_HOST must differ" >&2; exit 1; }
+  for node in $nodes; do
+    o=$(origin "$node")
+    if [ "${ENTRY_HOST,,}" = "${o,,}" ] || [ "${COORDINATOR_HOST,,}" = "${o,,}" ]; then
+      echo "lab.env: ENTRY_HOST/COORDINATOR_HOST collides with origin $o" >&2; exit 1
+    fi
+  done
+  if [ "$HOST_A" = "$HOST_B" ] || [ "$HOST_A" = "$HOST_C" ] || [ "$HOST_B" = "$HOST_C" ]; then
+    echo "lab.env: HOST_A, HOST_B and HOST_C must be distinct hosts" >&2; exit 1
+  fi
+}
+require_lab_env
 
 case "${1:-}" in
 plan)
@@ -71,20 +100,27 @@ keys)
 
 cloud)
   command -v cloudflared >/dev/null || { echo 'install cloudflared here first' >&2; exit 1; }
-  wrangler r2 bucket list | grep -q "$bucket" || wrangler r2 bucket create "$bucket"
+  wrangler r2 bucket list | grep -Eq "(^|[[:space:]])$bucket([[:space:]]|$)" || wrangler r2 bucket create "$bucket"
   wrangler deploy --env lab --config coordinator/wrangler.jsonc --domain "$COORDINATOR_HOST"
   wrangler secret bulk "$work/keys/coordinator.json" --env lab --config coordinator/wrangler.jsonc
   for node in $nodes; do
     if [ ! -e "$work/keys/tunnel-$node.json" ]; then
       cloudflared tunnel create --credentials-file "$work/keys/tunnel-$node.json" "bwha-lab-$node"
     fi
-    # Refuses to replace a record that already exists.
-    cloudflared tunnel route dns "bwha-lab-$node" "$(origin "$node")"
+    tunnel_id=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).TunnelID' "$work/keys/tunnel-$node.json")
+    marker="$(origin "$node") $tunnel_id"
+    if [ "$(cat "$work/keys/dns-$node.routed" 2>/dev/null || true)" != "$marker" ]; then
+      # Refuses to replace a record that already exists.
+      cloudflared tunnel route dns "bwha-lab-$node" "$(origin "$node")"
+      printf '%s\n' "$marker" >"$work/keys/dns-$node.routed"
+    fi
   done
   wrangler deploy --env lab --config entry/wrangler.jsonc --domain "$ENTRY_HOST" --var "ORIGINS:$(cat "$work/origins.json")"
   wrangler secret bulk "$work/keys/entry.json" --env lab --config entry/wrangler.jsonc ;;
 
 nodes)
+  stage=''
+  trap '[ -n "${stage:-}" ] && rm -rf "$stage"' EXIT
   for node in $nodes; do
     case $(remote "$node" uname -m) in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac
     stage="$work/stage-$node"
@@ -105,16 +141,20 @@ nodes)
     small=$(remote "$node" "awk '/^MemTotal/{print (\$2 < 2000000)}' /proc/meminfo")
     [ "$small" = 0 ] && limit=800M || limit=600M
     printf '%s\n' "MEMORY_MAX=$limit" "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
-      "TUNNEL_ID=$tunnel" "TUNNEL_HOST=$(origin "$node")" >"$stage/node.env"
+      "ENTRY_HOST=$ENTRY_HOST" "TUNNEL_ID=$tunnel" "TUNNEL_HOST=$(origin "$node")" >"$stage/node.env"
     tar -C "$stage" -cf - . | remote "$node" 'set -e; umask 077; dir=$(mktemp -d); trap "rm -rf $dir" EXIT; tar -C "$dir" -xf -; bash "$dir/node-install.sh"'
     rm -rf "$stage"
+    stage=''
   done ;;
 
 seed)
   # Made by the "Lab seed" workflow, so no node has to run an extra Lite.
   rm -rf "$work/seed"; (umask 077; mkdir "$work/seed")
-  run=$(cd "$root" && gh run list -w lab-seed.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-  (cd "$root" && gh run download "$run" -n lab-seed -D "$work/seed")
+  trap 'rm -rf "$work/seed"' EXIT
+  run=$(cd "$root" && gh run list -w lab-seed.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+  [ -n "$run" ] || { echo 'no successful lab-seed.yml run found; trigger Lab seed first' >&2; exit 1; }
+  (cd "$root" && gh run download "$run" -n lab-seed -D "$work/seed") || {
+    echo "could not download lab-seed artifact from run $run (artifacts expire after 1 day; re-run Lab seed)" >&2; exit 1; }
   mkdir "$work/seed/config"; tar -C "$work/seed/config" -xzf "$work/seed/config.tar.gz"
   mv "$work/seed/ledger.json" "$work/ledger.json"
   "$work/lab.exe" init -edge "https://$COORDINATOR_HOST" -token "$work/keys/admin.token" \
@@ -128,10 +168,15 @@ status)
   done ;;
 
 remove)
-  for node in $nodes; do remote "$node" 'bash -s' <"$here/node-remove.sh"; done
+  for node in $nodes; do
+    remote "$node" 'bash -s' <"$here/node-remove.sh" || echo "warning: could not remove lab from node $node ($(host "$node"))" >&2
+  done
   wrangler delete --env lab --config entry/wrangler.jsonc --force || true
   wrangler delete --env lab --config coordinator/wrangler.jsonc --force || true
-  for node in $nodes; do cloudflared tunnel delete --force "bwha-lab-$node" || true; done
+  for node in $nodes; do
+    cloudflared tunnel delete --force "bwha-lab-$node" || true
+    rm -f "$work/keys/dns-$node.routed"
+  done
   echo "Left for you: empty and delete the R2 bucket $bucket, and the DNS records of the three tunnels." ;;
 
 *) sed -n '2,10p' "$0"; exit 2 ;;

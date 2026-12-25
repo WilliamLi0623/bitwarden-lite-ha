@@ -7,11 +7,12 @@
     "files",
     "edge"
   ],
-  "source_host": "x366li-stuff",
+  "source_host": "linux-lab-host",
   "source_paths": [
-    "/home/x366li/bwha-m0-stored-files/result.log",
-    "/home/x366li/bwha-m0-stored-edge/result.log"
+    "bwha-m0-stored-files/result.log",
+    "bwha-m0-stored-edge/result.log"
   ],
+  "ci_run": "https://github.com/WilliamLi0623/bitwarden-lite-ha/actions/runs/51710220037",
   "verified_check": "PASS stored: UNKNOWN attempt is absent after recovery",
   "verified_utc": "2026-12-24T11:26:00Z",
   "note": "Redacted summary only. No credentials, request bodies, or vault contents."

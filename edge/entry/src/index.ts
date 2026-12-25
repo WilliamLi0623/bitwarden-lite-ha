@@ -112,6 +112,9 @@ export default {
   async fetch(request, env, ctx): Promise<Response> {
     // Live push is not enabled. Refuse here, so nothing holds a socket open.
     if (request.headers.has("Upgrade")) return fail(404, "This operation is not enabled.");
+    const url = new URL(request.url);
+    // Internal gateway endpoints are only called by the entry Worker itself.
+    if (url.pathname.startsWith("/.bwha/")) return fail(404, "This operation is not enabled.");
     let route: Route;
     try {
       route = await currentRoute(env);
@@ -121,7 +124,6 @@ export default {
     const origin = originOf(env, route.owner);
     if (!route.owner || !origin) return unavailable();
 
-    const url = new URL(request.url);
     const target = url.pathname + url.search;
     const ip = request.headers.get("CF-Connecting-IP") ?? "";
     const headers = await headersFor(env, request.headers, route.owner, route.epoch, request.method, target, ip);

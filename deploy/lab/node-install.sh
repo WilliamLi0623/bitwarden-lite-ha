@@ -20,13 +20,24 @@ missing=$(for p in $wanted; do dpkg-query -W -f '${Status}' "$p" 2>/dev/null | g
 install -d -m 755 "$etc" "$lib"
 touch "$etc/installed-by-lab"
 if [ -n "$missing" ]; then
+  apt-get update -q
   # Remember exactly what this adds, so removal takes away nothing else.
-  apt-get -s install --no-install-recommends $missing | awk '/^Inst /{print $2}' >>"$etc/installed-by-lab"
+  planned=$(apt-get -s install --no-install-recommends $missing | awk '/^Inst /{print $2}')
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
+  { cat "$etc/installed-by-lab"; printf '%s\n' "$planned"; } | awk 'NF && !seen[$0]++' >"$etc/installed-by-lab.tmp"
+  mv "$etc/installed-by-lab.tmp" "$etc/installed-by-lab"
 fi
 
 id "$user" >/dev/null 2>&1 || useradd --system --create-home --home-dir "$home" --shell /usr/sbin/nologin "$user"
-grep -q "^$user:" /etc/subuid || usermod --add-subuids 700000-765535 --add-subgids 700000-765535 "$user"
+if ! grep -q "^$user:" /etc/subuid 2>/dev/null || ! grep -q "^$user:" /etc/subgid 2>/dev/null; then
+  start=$({ cat /etc/subuid /etc/subgid 2>/dev/null || true; } | awk -F: '
+    BEGIN { next_id = 700000 }
+    $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { end = $2 + $3; if (end > next_id) next_id = end }
+    END { print next_id }')
+  end=$((start + 65535))
+  grep -q "^$user:" /etc/subuid 2>/dev/null || usermod --add-subuids "$start-$end" "$user"
+  grep -q "^$user:" /etc/subgid 2>/dev/null || usermod --add-subgids "$start-$end" "$user"
+fi
 install -d -m 700 -o "$user" -g "$user" "$home/.config" "$home/.local" "$home/.local/share"
 
 install -m 755 gateway-lab "$lib/gateway-lab"
@@ -75,6 +86,8 @@ no-autoupdate: true
 ingress:
   - hostname: $TUNNEL_HOST
     service: http://127.0.0.1:$port
+    originRequest:
+      httpHostHeader: ${ENTRY_HOST:-$TUNNEL_HOST}
   - service: http_status:404
 YML
   cat >/etc/systemd/system/bwha-lab-tunnel.service <<UNIT
@@ -104,7 +117,11 @@ fi
 # first start with this user mapping also copies the image layers, which takes
 # up to half a minute, so do that now too.
 scratch=$(runuser -u "$user" -- mktemp -d)
-as_user() { (cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME="$home" XDG_RUNTIME_DIR="$scratch" "$@"); }
+trap 'rm -rf "${scratch:-}"' EXIT
+as_user() {
+  (cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME="$home" \
+    XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_RUNTIME_DIR="$scratch" "$@")
+}
 as_user podman pull -q "$LITE_IMAGE"
 as_user podman run --rm --userns keep-id --cgroups disabled --network none --entrypoint /bin/true "$LITE_IMAGE"
 rm -rf "$scratch"
