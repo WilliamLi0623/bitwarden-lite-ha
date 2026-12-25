@@ -90,7 +90,14 @@ func (a *Agent) Run(ctx context.Context) error {
 		close(serveDone)
 		cancelRun()
 	}()
-	defer server.Close()
+	defer func() {
+		// An answer may still sit in a buffer after its handler has returned.
+		// Let it reach the client before the connections are closed.
+		flush, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		server.Shutdown(flush)
+		server.Close()
+	}()
 	a.stopped = stopped
 	for runCtx.Err() == nil {
 		// Never reuse what an earlier run left behind, whoever started it.
@@ -258,6 +265,10 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 			a.Log.Warn("could not resign", "error", resignErr)
 		}
 	}()
+	stopping := errors.New("asked to stop")
+	if ctx.Err() != nil { // the claim went through while a stop came in
+		return false, stopping
+	}
 
 	bundle, err := checkpoint.Open(a.sealed, a.head, a.Identities...)
 	if err != nil {
@@ -292,10 +303,13 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 		return false, errors.New("Lite changed the vault while starting")
 	}
 	if ctx.Err() != nil {
-		return false, errors.New("asked to stop")
+		return false, stopping
 	}
 	if session, err = a.Client.Open(id, a.head); err != nil {
 		return false, err
+	}
+	if ctx.Err() != nil { // do not start serving only to stop again
+		return false, stopping
 	}
 	g := gateway.New(gateway.Config{
 		Upstream: a.Upstream, Identity: id, Coordinator: session, Source: source,

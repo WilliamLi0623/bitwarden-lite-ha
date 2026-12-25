@@ -86,19 +86,19 @@ say 'no process is left outside the services'
 # A planned stop must signal the agent alone, so that Lite can still answer the
 # requests that are running. A stand-in process inside the service shows which
 # signal the others get: it notes a SIGTERM, and can do nothing about a SIGKILL.
-sudo rm -f /tmp/bwha-canary.term
+sudo rm -f /tmp/bwha-canary.term /tmp/bwha-canary.ready
 # One process without children, so that moving it moves all of it.
 sudo runuser -u bwha-lab -- python3 -c 'import pathlib, signal, sys, time
 signal.signal(signal.SIGTERM, lambda *_: (pathlib.Path("/tmp/bwha-canary.term").touch(), sys.exit(0)))
+pathlib.Path("/tmp/bwha-canary.ready").touch()
 time.sleep(10**6)  # bwha-canary' </dev/null >/dev/null 2>&1 &
 canary=''
-for _ in $(seq 20); do
-  canary=$(pgrep -u bwha-lab -f 'bwha-canary' | head -1 || true)
+for _ in $(seq 40); do # ready means that its signal handler is in place
+  sudo test -e /tmp/bwha-canary.ready && canary=$(pgrep -u bwha-lab -f 'bwha-canary' | head -1 || true)
   [ -n "$canary" ] && break
   sleep 0.5
 done
 [ -n "$canary" ] || die 'the stand-in process did not start'
-sleep 1 # until it has installed its signal handler
 echo "$canary" | sudo tee /sys/fs/cgroup/system.slice/bwha-lab-agent.service/cgroup.procs >/dev/null
 since=$(date '+%Y-%m-%d %H:%M:%S')
 sudo systemctl stop bwha-lab-agent

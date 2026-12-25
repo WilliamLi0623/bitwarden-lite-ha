@@ -466,11 +466,18 @@ func TestPlannedStopFinishesTheWriteThatIsRunning(t *testing.T) {
 	a.delay.Store(int64(3 * time.Second))
 	status := make(chan int, 1)
 	go func() {
+		// 503 means Lite never saw the request; see expect.
 		code, _ := a.do("POST", "/api/ciphers", "slow")
+		for end := time.Now().Add(10 * time.Second); code == 503 && time.Now().Before(end); {
+			time.Sleep(100 * time.Millisecond)
+			code, _ = a.do("POST", "/api/ciphers", "slow")
+		}
 		status <- code
 	}()
 	select {
 	case <-a.arrived:
+	case code := <-status:
+		t.Fatalf("the write ended with %d before it reached Lite", code)
 	case <-time.After(20 * time.Second):
 		t.Fatal("the write never reached Lite")
 	}
