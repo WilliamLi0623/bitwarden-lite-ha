@@ -195,6 +195,9 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	if left := time.Duration(max(status.LeaseLeftMS, status.TicketLeftMS)) * time.Millisecond; left > 0 {
 		return coordinator.Identity{}, min(left, a.Poll)
 	}
+	if ctx.Err() != nil {
+		return coordinator.Identity{}, 0 // asked to stop: do not take the cluster now
+	}
 	asked := time.Now()
 	id, ticket, err := a.Client.ClaimTicket(boot, a.head)
 	if err == nil {
@@ -287,6 +290,9 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 	}
 	if live.State != a.head.State {
 		return false, errors.New("Lite changed the vault while starting")
+	}
+	if ctx.Err() != nil {
+		return false, errors.New("asked to stop")
 	}
 	if session, err = a.Client.Open(id, a.head); err != nil {
 		return false, err

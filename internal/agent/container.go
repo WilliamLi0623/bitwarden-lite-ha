@@ -31,6 +31,8 @@ func (d Container) engine(ctx context.Context, args ...string) (string, error) {
 	var problems bytes.Buffer
 	cmd := exec.CommandContext(ctx, d.Engine, args...)
 	cmd.Stderr = &problems
+	// A helper that inherited the pipes must not keep a killed command waiting.
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", d.Engine, args[0], err, bytes.TrimSpace(problems.Bytes()))
@@ -46,6 +48,14 @@ func (d Container) Stop() error {
 		args = append(args, "--ignore", "--time", "5")
 	}
 	_, err := d.engine(ctx, append(args, d.Name)...)
+	if err != nil && d.Engine == "podman" && strings.Contains(err.Error(), "podman system migrate") {
+		// Podman's own helper process was killed together with the last agent,
+		// which leaves its bookkeeping pointing at a process that is gone.
+		if _, repair := d.engine(ctx, "system", "migrate"); repair != nil {
+			return errors.Join(err, repair)
+		}
+		_, err = d.engine(ctx, append(args, d.Name)...)
+	}
 	return err
 }
 

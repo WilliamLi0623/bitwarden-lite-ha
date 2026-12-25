@@ -34,9 +34,11 @@ func (d *door) open(epoch int, next http.Handler) {
 
 // shut refuses new requests and gives running ones some time to finish.
 func (d *door) shut(grace time.Duration) {
+	// The deadline comes first: a timer that fired before it would wake the
+	// loop below once, too early, and nothing would wake it again.
+	end := time.Now().Add(grace)
 	timer := time.AfterFunc(grace, func() { d.mu.Lock(); defer d.mu.Unlock(); d.idle.Broadcast() })
 	defer timer.Stop()
-	end := time.Now().Add(grace)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.epoch, d.next = 0, nil

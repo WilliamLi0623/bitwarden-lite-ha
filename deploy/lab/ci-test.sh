@@ -87,16 +87,27 @@ say 'no process is left outside the services'
 # requests that are running. A stand-in process inside the service shows which
 # signal the others get: it notes a SIGTERM, and can do nothing about a SIGKILL.
 sudo rm -f /tmp/bwha-canary.term
-sudo setsid runuser -u bwha-lab -- bash -c 'trap "touch /tmp/bwha-canary.term; exit 0" TERM; while :; do sleep 0.2; done # bwha-canary' </dev/null >/dev/null 2>&1 &
-sleep 1
-canary=$(pgrep -u bwha-lab -f 'bwha-canary' | head -1)
+# One process without children, so that moving it moves all of it.
+sudo runuser -u bwha-lab -- python3 -c 'import pathlib, signal, sys, time
+signal.signal(signal.SIGTERM, lambda *_: (pathlib.Path("/tmp/bwha-canary.term").touch(), sys.exit(0)))
+time.sleep(10**6)  # bwha-canary' </dev/null >/dev/null 2>&1 &
+canary=''
+for _ in $(seq 20); do
+  canary=$(pgrep -u bwha-lab -f 'bwha-canary' | head -1 || true)
+  [ -n "$canary" ] && break
+  sleep 0.5
+done
 [ -n "$canary" ] || die 'the stand-in process did not start'
+sleep 1 # until it has installed its signal handler
 echo "$canary" | sudo tee /sys/fs/cgroup/system.slice/bwha-lab-agent.service/cgroup.procs >/dev/null
+since=$(date '+%Y-%m-%d %H:%M:%S')
 sudo systemctl stop bwha-lab-agent
 sleep 1
 sudo test ! -e /tmp/bwha-canary.term || die 'a planned stop sent SIGTERM to every process, not only to the agent'
-pgrep -u bwha-lab >/dev/null && die "a planned stop left processes behind: $(pgrep -u bwha-lab -a)"
-sudo journalctl -u bwha-lab-agent -o cat --since '-2 min' | grep -q '"reason":"asked to stop"' || die 'the agent did not step down by itself'
+left=$(pgrep -u bwha-lab -a || true)
+[ -z "$left" ] || die "a planned stop left processes behind: $left"
+log=$(sudo journalctl -u bwha-lab-agent -o cat --since "$since")
+case "$log" in *'"reason":"asked to stop"'*) ;; *) die 'the agent did not step down by itself' ;; esac
 [ "$(systemctl show bwha-lab-agent -p Result --value)" = success ] || die "the stop ended as $(systemctl show bwha-lab-agent -p Result --value)"
 say 'a planned stop signals the agent alone and leaves nothing behind'
 sudo systemctl start bwha-lab-agent
