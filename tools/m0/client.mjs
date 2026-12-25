@@ -240,7 +240,7 @@ async function crud(path) {
 
   const renewed = await call('POST', '/identity/connect/token',
     { form: { grant_type: 'refresh_token', client_id: 'web', refresh_token: session.refresh } });
-  for (const [method, url] of [['POST', '/api/ciphers/purge'], ['GET', '/admin'], ['POST', '/api/accounts/password']]) {
+  for (const [method, url] of [['POST', '/api/ciphers/purge'], ['GET', '/admin'], ['POST', '/api/accounts/password/unknown']]) {
     const refused = await call(method, url, { token: renewed.access_token }).then(() => null, (error) => error.message);
     if (!refused?.includes('not enabled')) throw new Error(`${method} ${url} was not denied by the gateway`);
   }

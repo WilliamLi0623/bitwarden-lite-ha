@@ -27,9 +27,13 @@ type Container struct {
 }
 
 func (d Container) engine(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, d.Engine, args...).CombinedOutput()
+	// Podman may print warnings to stderr even when all is well.
+	var problems bytes.Buffer
+	cmd := exec.CommandContext(ctx, d.Engine, args...)
+	cmd.Stderr = &problems
+	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("%s %s: %w: %s", d.Engine, args[0], err, bytes.TrimSpace(out))
+		return "", fmt.Errorf("%s %s: %w: %s", d.Engine, args[0], err, bytes.TrimSpace(problems.Bytes()))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -74,7 +78,7 @@ func (d Container) Start(ctx context.Context, dir string) error {
 			return err
 		}
 		args = append(args, "--userns", "keep-id", "--user", fmt.Sprintf("%d:%d", uid, gid), "--cgroups", "disabled",
-			"--security-opt", "no-new-privileges", "--cap-drop", "all", "--log-opt", "max-size=10mb",
+			"--security-opt", "no-new-privileges", "--cap-drop", "all", "--log-driver", "k8s-file", "--log-opt", "max-size=10mb",
 			"--volume", logs+":/var/log/bitwarden", "--tmpfs", "/tmp:rw,mode=1777")
 	} else {
 		args = append(args, "--env", fmt.Sprintf("PUID=%d", uid), "--env", fmt.Sprintf("PGID=%d", gid))
