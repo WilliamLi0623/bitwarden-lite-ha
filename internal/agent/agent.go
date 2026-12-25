@@ -105,6 +105,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.Log.Warn("stepped down", "epoch", id.Epoch, "reason", err)
 		if !served && runCtx.Err() == nil {
 			// Something is wrong on this node, so let another one try first.
+			// Do not keep a half-started Lite and its decrypted data meanwhile.
+			if err := a.clear(); err != nil {
+				return err
+			}
 			a.sleep(runCtx, 2*a.Poll)
 		}
 	}

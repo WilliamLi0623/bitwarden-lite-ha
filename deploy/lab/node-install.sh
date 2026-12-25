@@ -22,7 +22,8 @@ touch "$etc/installed-by-lab"
 if [ -n "$missing" ]; then
   apt-get update -q
   # Remember exactly what this adds, so removal takes away nothing else.
-  planned=$(apt-get -s install --no-install-recommends $missing | awk '/^Inst /{print $2}')
+  # A version in brackets marks an upgrade of something that was already here.
+  planned=$(apt-get -s install --no-install-recommends $missing | awk '/^Inst / && $3 !~ /^\[/{print $2}')
   # Written before installing: an interrupted run must not lose the record.
   { cat "$etc/installed-by-lab"; printf '%s\n' "$planned"; } | awk 'NF && !seen[$0]++' >"$etc/installed-by-lab.tmp"
   mv "$etc/installed-by-lab.tmp" "$etc/installed-by-lab"
@@ -106,6 +107,7 @@ ExecStart=$lib/cloudflared --config $etc/tunnel.yml tunnel run
 Restart=always
 RestartSec=5
 MemoryMax=120M
+MemorySwapMax=120M
 OOMScoreAdjust=500
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -121,17 +123,22 @@ fi
 # first start with this user mapping also copies the image layers, which takes
 # up to half a minute, so do that now too.
 scratch=$(runuser -u "$user" -- mktemp -d)
-trap 'rm -rf "${scratch:-}"' EXIT
+# Rootless Podman leaves a process behind that holds its namespaces. The file
+# with its PID belongs to the lab user, so that user sends the signal.
+cleanup() {
+  [ -n "${scratch:-}" ] || return 0
+  pid=$(cat "$scratch/libpod/tmp/pause.pid" 2>/dev/null || true)
+  case "$pid" in ''|*[!0-9]*) ;; *) runuser -u "$user" -- kill -- "$pid" 2>/dev/null || true ;; esac
+  rm -rf "$scratch"; scratch=''
+}
+trap cleanup EXIT
 as_user() {
   (cd / && runuser -u "$user" -- env -i PATH="$PATH" HOME="$home" \
     XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" XDG_RUNTIME_DIR="$scratch" "$@")
 }
 as_user podman pull -q "$LITE_IMAGE"
 as_user podman run --rm --userns keep-id --cgroups disabled --network none --entrypoint /bin/true "$LITE_IMAGE"
-# Rootless Podman leaves a process behind that holds its namespaces.
-stop_pause() { [ -s "$1/libpod/tmp/pause.pid" ] && kill "$(cat "$1/libpod/tmp/pause.pid")" 2>/dev/null || true; }
-stop_pause "$scratch"
-rm -rf "$scratch"
+cleanup
 systemctl daemon-reload
 systemctl enable -q bwha-lab-agent
 systemctl restart bwha-lab-agent

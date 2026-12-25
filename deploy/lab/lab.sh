@@ -56,6 +56,9 @@ require_lab_env() {
   fi
 }
 require_lab_env
+# Keys and Workers describe the whole cluster, so a subset is only for nodes.
+case "${LAB_NODES:+${1:-}}" in ''|plan|nodes|status|remove) ;; *)
+  echo "LAB_NODES works with plan, nodes, status and remove only" >&2; exit 1 ;; esac
 
 case "${1:-}" in
 plan)
@@ -66,7 +69,7 @@ plan)
   for node in $nodes; do
     echo "Node $node, $(host "$node"):"
     remote "$node" 'echo "  now           $(hostname), $(uname -m), $(free -m | awk "/^Mem/{print \$7}") MB available"
-      echo "  packages      $(apt-get -s install --no-install-recommends '"$(packages)"' | awk "/^Inst/{print \$2}" | tr "\n" " ")"
+      echo "  packages      $(apt-get -s install --no-install-recommends '"$(packages)"' | awk "/^Inst / && \$3 !~ /^\[/{print \$2}" | tr "\n" " ")"
       ss -ltnH "sport = :8281 or sport = :8181" | sed "s/^/  PORT IN USE   /"'
     echo "  adds          user bwha-lab, /etc/bwha-lab, /usr/local/lib/bwha-lab, /var/lib/bwha-lab"
     echo "  services      bwha-lab-agent, bwha-lab-tunnel (loopback ports 8181 and 8281)"
