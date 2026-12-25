@@ -62,7 +62,7 @@ Environment=HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/
 ExecStart=$lib/gateway-lab agent -edge $EDGE_URL -token $etc/secrets/node.token -identity $etc/secrets/node.key \\
   -recipients $etc/secrets/recipients -entry-key $etc/secrets/entry.key -env-file $etc/secrets/lite.env \\
   -config /run/bwha-lab/node -name bwha-lab-lite -engine podman -image $LITE_IMAGE \\
-  -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port -start-timeout ${START_TIMEOUT:-2m}
+  -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port
 # Stopping also stops Lite, which runs in this service's own process group.
 KillMode=control-group
 KillSignal=SIGTERM

@@ -76,7 +76,9 @@ sudo bash "$WORK/stage/node-install.sh"
 wait_active 3
 say 'installing again works'
 # Everything of the lab user must belong to one of the two services.
-stray=$(ps -ww -u bwha-lab -o pid=,cgroup=,args= | grep -v 'bwha-lab-\(agent\|tunnel\)\.service' || true)
+stray=$(for pid in $(pgrep -u bwha-lab); do
+  sudo grep -q 'bwha-lab-\(agent\|tunnel\)\.service' "/proc/$pid/cgroup" 2>/dev/null || ps -ww -o pid=,args= -p "$pid" || true
+done)
 [ -z "$stray" ] || die "installing left processes behind: $stray"
 say 'no process is left outside the services'
 

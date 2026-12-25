@@ -144,8 +144,7 @@ nodes)
     # then what runs out of memory, before anything else on the machine does.
     small=$(remote "$node" "awk '/^MemTotal/{print (\$2 < 2000000)}' /proc/meminfo")
     [ "$small" = 0 ] && swap=infinity || swap=600M
-    # Within the lab coordinator's 600 s recovery ticket.
-    printf '%s\n' MEMORY_MAX=800M "MEMORY_SWAP_MAX=$swap" START_TIMEOUT=9m "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
+    printf '%s\n' MEMORY_MAX=800M "MEMORY_SWAP_MAX=$swap" "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
       "ENTRY_HOST=$ENTRY_HOST" "TUNNEL_ID=$tunnel" "TUNNEL_HOST=$(origin "$node")" >"$stage/node.env"
     tar -C "$stage" -cf - . | remote "$node" 'set -e; umask 077; dir=$(mktemp -d); trap "rm -rf $dir" EXIT; tar -C "$dir" -xf -; bash "$dir/node-install.sh"'
     rm -rf "$stage"
@@ -176,13 +175,16 @@ remove)
   for node in $nodes; do
     remote "$node" 'bash -s' <"$here/node-remove.sh" || echo "warning: could not remove lab from node $node ($(host "$node"))" >&2
   done
-  wrangler delete --env lab --config entry/wrangler.jsonc --force || true
-  wrangler delete --env lab --config coordinator/wrangler.jsonc --force || true
+  # The Workers are shared: they stay while only some nodes are removed.
+  if [ -z "${LAB_NODES:-}" ]; then
+    wrangler delete --env lab --config entry/wrangler.jsonc --force || true
+    wrangler delete --env lab --config coordinator/wrangler.jsonc --force || true
+  fi
   for node in $nodes; do
     cloudflared tunnel delete --force "bwha-lab-$node" || true
     rm -f "$work/keys/dns-$node.routed"
   done
-  echo "Left for you: empty and delete the R2 bucket $bucket, and the DNS records of the three tunnels." ;;
+  echo "Left for you: empty and delete the R2 bucket $bucket, and the DNS records of the removed tunnels." ;;
 
 *) sed -n '2,10p' "$0"; exit 2 ;;
 esac

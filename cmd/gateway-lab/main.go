@@ -80,7 +80,7 @@ func main() {
 	image := flags.String("image", "", "agent: Lite image pinned by digest")
 	envFile := flags.String("env-file", "", "agent: Lite settings")
 	poll := flags.Duration("poll", 10*time.Second, "agent: how often a standby checks the cluster")
-	startTimeout := flags.Duration("start-timeout", 2*time.Minute, "agent: how long Lite may take to start; keep it within the recovery ticket")
+	startTimeout := flags.Duration("start-timeout", 0, "agent: give up starting Lite earlier than the recovery ticket allows")
 	flags.Parse(os.Args[2:])
 	if os.Args[1] == "keygen" {
 		keygen(*identityPath, *recipientsPath)

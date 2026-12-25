@@ -212,9 +212,18 @@ type owned struct {
 // Claim starts a new epoch. Call it only after decrypting proven, because it
 // takes the cluster away from its previous owner.
 func (c *Client) Claim(boot string, proven coordinator.Version) (coordinator.Identity, error) {
-	var out struct{ Epoch int }
+	id, _, err := c.ClaimTicket(boot, proven)
+	return id, err
+}
+
+// ClaimTicket also tells how long the claim lasts unless the node gets ready.
+func (c *Client) ClaimTicket(boot string, proven coordinator.Version) (coordinator.Identity, time.Duration, error) {
+	var out struct {
+		Epoch    int
+		TicketMS int64 `json:"ticket_ms"`
+	}
 	err := c.post("/v1/claim", map[string]string{"boot": boot, "head": proven.ID()}, &out)
-	return coordinator.Identity{Epoch: out.Epoch, Boot: boot}, err
+	return coordinator.Identity{Epoch: out.Epoch, Boot: boot}, time.Duration(out.TicketMS) * time.Millisecond, err
 }
 
 // Resign gives up a claim or lease at once, abandoning any unfinished write.
