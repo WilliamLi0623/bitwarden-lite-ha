@@ -23,9 +23,10 @@ if [ -n "$missing" ]; then
   apt-get update -q
   # Remember exactly what this adds, so removal takes away nothing else.
   planned=$(apt-get -s install --no-install-recommends $missing | awk '/^Inst /{print $2}')
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
+  # Written before installing: an interrupted run must not lose the record.
   { cat "$etc/installed-by-lab"; printf '%s\n' "$planned"; } | awk 'NF && !seen[$0]++' >"$etc/installed-by-lab.tmp"
   mv "$etc/installed-by-lab.tmp" "$etc/installed-by-lab"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
 fi
 
 id "$user" >/dev/null 2>&1 || useradd --system --create-home --home-dir "$home" --shell /usr/sbin/nologin "$user"
@@ -61,7 +62,7 @@ Environment=HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/
 ExecStart=$lib/gateway-lab agent -edge $EDGE_URL -token $etc/secrets/node.token -identity $etc/secrets/node.key \\
   -recipients $etc/secrets/recipients -entry-key $etc/secrets/entry.key -env-file $etc/secrets/lite.env \\
   -config /run/bwha-lab/node -name bwha-lab-lite -engine podman -image $LITE_IMAGE \\
-  -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port
+  -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port -start-timeout ${START_TIMEOUT:-2m}
 # Stopping also stops Lite, which runs in this service's own process group.
 KillMode=control-group
 KillSignal=SIGTERM
@@ -69,6 +70,7 @@ TimeoutStopSec=60
 Restart=always
 RestartSec=5
 MemoryMax=${MEMORY_MAX:-800M}
+MemorySwapMax=${MEMORY_SWAP_MAX:-infinity}
 OOMScoreAdjust=500
 CPUWeight=50
 
@@ -126,6 +128,9 @@ as_user() {
 }
 as_user podman pull -q "$LITE_IMAGE"
 as_user podman run --rm --userns keep-id --cgroups disabled --network none --entrypoint /bin/true "$LITE_IMAGE"
+# Rootless Podman leaves a process behind that holds its namespaces.
+stop_pause() { [ -s "$1/libpod/tmp/pause.pid" ] && kill "$(cat "$1/libpod/tmp/pause.pid")" 2>/dev/null || true; }
+stop_pause "$scratch"
 rm -rf "$scratch"
 systemctl daemon-reload
 systemctl enable -q bwha-lab-agent

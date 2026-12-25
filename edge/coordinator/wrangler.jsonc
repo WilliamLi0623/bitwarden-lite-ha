@@ -10,7 +10,10 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Cluster"] }],
   "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "bwha-bundles" }],
   "env": {
-    // The real-world lab. Separate Worker, history and bucket.
+    // The real-world lab. Separate Worker, history and bucket. Its 1 GB hosts
+    // need about 190 s to start Lite, so the ticket is longer than the default.
+    // The price: a candidate that dies while recovering blocks the others for
+    // up to that long.
     "lab": {
       "name": "bwha-lab-coordinator",
       "durable_objects": { "bindings": [{ "name": "CLUSTER", "class_name": "Cluster" }] },
@@ -20,7 +23,7 @@
   },
   "vars": {
     "LEASE_MS": "30000",
-    "TICKET_MS": "600000",
+    "TICKET_MS": "60000",
     "MAX_FAILED_CLAIMS": "6"
   }
   // Secret NODE_TOKENS: {"CLUSTER/admin": "<sha256 hex of the token>", "CLUSTER/a": "..."}

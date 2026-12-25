@@ -75,6 +75,10 @@ say 'recovered after the agent was killed'
 sudo bash "$WORK/stage/node-install.sh"
 wait_active 3
 say 'installing again works'
+# Everything of the lab user must belong to one of the two services.
+stray=$(ps -ww -u bwha-lab -o pid=,cgroup=,args= | grep -v 'bwha-lab-\(agent\|tunnel\)\.service' || true)
+[ -z "$stray" ] || die "installing left processes behind: $stray"
+say 'no process is left outside the services'
 
 sudo bash "$here/node-remove.sh"
 id bwha-lab 2>/dev/null && die 'the user is still there'

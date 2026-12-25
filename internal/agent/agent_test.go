@@ -64,6 +64,7 @@ type fakeLite struct {
 	mu      sync.Mutex
 	dir     string
 	onStart func(dir string) error
+	hang    atomic.Bool  // Start never finishes
 	status  atomic.Int64 // answer to writes, 200 by default
 	starts  atomic.Int64
 }
@@ -99,8 +100,12 @@ func newFakeLite(t *testing.T) *fakeLite {
 	return f
 }
 
-func (f *fakeLite) Start(_ context.Context, dir string) error {
+func (f *fakeLite) Start(ctx context.Context, dir string) error {
 	f.starts.Add(1)
+	if f.hang.Load() {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if f.onStart != nil {
 		if err := f.onStart(dir); err != nil {
 			return err
@@ -408,4 +413,20 @@ func TestBrokenCandidateStepsAside(t *testing.T) {
 			healthy.expect("GET", "/api/sync", "", 200, "seed")
 		})
 	}
+}
+
+func TestSlowCandidateGivesUpWithinItsStartWindow(t *testing.T) {
+	c := newCluster(t)
+	b := c.prepare("b")
+	b.hang.Store(true)
+	b.config.StartTimeout = 300 * time.Millisecond
+	b.run()
+	c.wait("b to try", func(s edge.Status) bool { return s.Owner == "b" })
+	healthy := c.prepare("c").run()
+	started := time.Now()
+	c.waitActive("c")
+	if waited := time.Since(started); waited >= ticket {
+		t.Fatalf("the healthy node waited %v for the slow one", waited)
+	}
+	healthy.expect("GET", "/api/sync", "", 200, "seed")
 }

@@ -45,7 +45,10 @@ type Config struct {
 	EntryKey   []byte   // shared with the entry; nil accepts unsigned requests (lab only)
 	WorkDir    string   // owned by the agent; holds decrypted data while active
 	Poll       time.Duration
-	Log        *slog.Logger
+	// How long Lite may take to answer after a claim. Longer than the
+	// coordinator's recovery ticket is pointless: the claim is gone by then.
+	StartTimeout time.Duration // 2 minutes if zero
+	Log          *slog.Logger
 }
 
 type Agent struct {
@@ -251,8 +254,11 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 		return false, err
 	}
 	restored := time.Now()
-	// Small cross-tenant hosts can spend several minutes applying Lite migrations.
-	startCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	window := a.StartTimeout
+	if window <= 0 {
+		window = 2 * time.Minute
+	}
+	startCtx, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
 	if err := a.Lite.Start(startCtx, dir); err != nil {
 		return false, fmt.Errorf("start Lite: %w", err)
