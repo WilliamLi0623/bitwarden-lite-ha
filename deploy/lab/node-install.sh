@@ -3,6 +3,9 @@
 # repeat. It adds packages, one user and two services. It does not touch the
 # firewall, routing, kernel settings or any existing service.
 set -euo pipefail
+# The caller unpacks secrets under a tight umask. Units and package files must
+# stay readable; every secret below gets its mode set explicitly.
+umask 022
 cd "$(dirname "$0")"
 . ./node.env # NODE EDGE_URL LITE_IMAGE, and TUNNEL_ID TUNNEL_HOST unless NO_TUNNEL
 user=bwha-lab etc=/etc/bwha-lab lib=/usr/local/lib/bwha-lab home=/var/lib/bwha-lab
@@ -127,8 +130,9 @@ scratch=$(runuser -u "$user" -- mktemp -d)
 # with its PID belongs to the lab user, so that user sends the signal.
 cleanup() {
   [ -n "${scratch:-}" ] || return 0
-  pid=$(cat "$scratch/libpod/tmp/pause.pid" 2>/dev/null || true)
-  case "$pid" in ''|*[!0-9]*) ;; *) runuser -u "$user" -- kill -- "$pid" 2>/dev/null || true ;; esac
+  # Read as that user too, and only a little: the file could be anything.
+  pid=$(runuser -u "$user" -- head -c 16 "$scratch/libpod/tmp/pause.pid" 2>/dev/null </dev/null || true)
+  case "$pid" in ''|0|1|*[!0-9]*) ;; *) runuser -u "$user" -- kill -- "$pid" 2>/dev/null || true ;; esac
   rm -rf "$scratch"; scratch=''
 }
 trap cleanup EXIT
