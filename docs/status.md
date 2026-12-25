@@ -20,7 +20,7 @@
 
 ## 尚未开始
 
-真实 Cloudflare 验证（变更清单见 [real-lab.md](real-lab.md)，尚未执行）、跨租户实机、恢复包签名和部署 CLI。
+真实 Cloudflare 和三台合成实验主机已完成初步验证，结果见 [real-lab.md](real-lab.md)。跨租户业务故障、恢复包签名和部署 CLI 仍未完成。
 
 ## 2026-12-24 至 2026-12-25 修复与验证
 
@@ -37,3 +37,5 @@
 带租约的协调器已在本地模拟器中完成，见 [coordinator.md](coordinator.md)。
 
 恢复包加密已完成，见 [bundle-encryption.md](bundle-encryption.md)。
+
+2026-12-25 已在三台独立实验主机上部署合成环境。官方 CLI 经入口读写 2,002 条目成功。停止原主节点后，coordinator 使用 600 秒恢复票据，候选 Lite 在约 188.6 秒后进入 ACTIVE，新会话读回 2,002 条目。真实环境的网络前后快照不完整，netavark 额外服务影响仍需人工复核，不能把本次结果当作生产验收。

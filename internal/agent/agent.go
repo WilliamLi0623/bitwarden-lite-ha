@@ -251,7 +251,8 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 		return false, err
 	}
 	restored := time.Now()
-	startCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	// Small cross-tenant hosts can spend several minutes applying Lite migrations.
+	startCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	if err := a.Lite.Start(startCtx, dir); err != nil {
 		return false, fmt.Errorf("start Lite: %w", err)
