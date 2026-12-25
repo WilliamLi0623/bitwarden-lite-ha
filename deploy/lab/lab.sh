@@ -101,7 +101,10 @@ nodes)
     printf '%s\n' "BW_DOMAIN=$ENTRY_HOST" BW_INSTALLATION_ID=11111111-1111-4111-8111-111111111111 \
       BW_INSTALLATION_KEY=synthetic globalSettings__pushRelayBaseUri= >"$stage/lite.env"
     tunnel=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).TunnelID' "$work/keys/tunnel-$node.json")
-    printf '%s\n' "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
+    # On a small host, let the lab run out of memory before anything else does.
+    small=$(remote "$node" "awk '/^MemTotal/{print (\$2 < 2000000)}' /proc/meminfo")
+    [ "$small" = 0 ] && limit=800M || limit=600M
+    printf '%s\n' "MEMORY_MAX=$limit" "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
       "TUNNEL_ID=$tunnel" "TUNNEL_HOST=$(origin "$node")" >"$stage/node.env"
     tar -C "$stage" -cf - . | remote "$node" 'set -e; umask 077; dir=$(mktemp -d); trap "rm -rf $dir" EXIT; tar -C "$dir" -xf -; bash "$dir/node-install.sh"'
     rm -rf "$stage"

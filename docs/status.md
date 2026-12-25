@@ -20,7 +20,7 @@
 
 ## 尚未开始
 
-真实 Cloudflare 验证、跨租户实机、恢复包签名和部署 CLI。
+真实 Cloudflare 验证（变更清单见 [real-lab.md](real-lab.md)，尚未执行）、跨租户实机、恢复包签名和部署 CLI。
 
 ## 2026-12-24 修复与验证
 
