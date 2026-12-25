@@ -1,0 +1,18 @@
+{
+  "synthetic": true,
+  "id": "F07",
+  "title": "responded",
+  "status": "BLOCKED",
+  "backend_results": [
+    "files",
+    "edge"
+  ],
+  "source_host": "x366li-stuff",
+  "source_paths": [
+    "/home/x366li/bwha-m0-f07-files/f07.log",
+    "/home/x366li/bwha-m0-f07-edge/f07.log"
+  ],
+  "verified_check": "files PASS with p95 754 ms, Edge uplink measurement BLOCKED by explicit -uplink-bps rejection",
+  "verified_utc": "2026-12-24T11:26:00Z",
+  "note": "Redacted summary only. No credentials, request bodies, or vault contents."
+}

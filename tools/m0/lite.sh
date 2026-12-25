@@ -3,6 +3,8 @@
 #   lite.sh start CONFIG_DIR BACKUP_DIR | lite.sh stop | lite.sh logs | lite.sh restore CONFIG_DIR BACKUP_DIR ARCHIVE [flags]
 set -euo pipefail
 : "${LITE_IMAGE:?set LITE_IMAGE to a digest-pinned image}"
+container=${LITE_CONTAINER:-m0-lite}
+port=${LITE_PORT:-8080}
 
 common=(
   -e PUID="$(id -u)" -e PGID="$(id -g)"
@@ -18,32 +20,32 @@ common=(
 case "$1" in
   start)
     mkdir -p "$2" "$3"
-    docker run -d --name m0-lite -p 127.0.0.1:8080:8080 "${common[@]}" \
+    docker run -d --name "$container" -p "127.0.0.1:$port:8080" "${common[@]}" \
       -v "$2:/etc/bitwarden" -v "$3:/backups" "$LITE_IMAGE" >/dev/null
     # Lite answers 200 while migrations are still running, so HTTP alone is not
     # readiness. Also require the applied-migration count to hold still for 10s.
     last='' stable=0
     for _ in $(seq 90); do
       code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
-        -d '{"email":"ready@example.com"}' http://localhost:8080/identity/accounts/prelogin/password || true)
-      api=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/config || true)
-      applied=$(docker exec m0-lite sqlite3 -readonly /etc/bitwarden/vault.db \
+        -d '{"email":"ready@example.com"}' "http://localhost:$port/identity/accounts/prelogin/password" || true)
+      api=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$port/api/config" || true)
+      applied=$(docker exec "$container" sqlite3 -readonly /etc/bitwarden/vault.db \
         'SELECT count(*) FROM __EFMigrationsHistory' 2>/dev/null || true)
       if [ -n "$applied" ] && [ "$applied" = "$last" ]; then stable=$((stable + 1)); else stable=0; fi
       last=$applied
       if [ "$code" = 200 ] && [ "$api" = 200 ] && [ "$stable" -ge 5 ]; then
         echo "ready after ${SECONDS}s with $applied migrations"; exit 0
       fi
-      if docker logs m0-lite 2>&1 | grep -q 'entered FATAL state'; then break; fi
+      if docker logs "$container" 2>&1 | grep -q 'entered FATAL state'; then break; fi
       sleep 2
     done
     echo "Lite did not become ready (identity $code, api $api)" >&2
     exit 1 ;;
   logs)
-    docker logs --tail 80 m0-lite
+    docker logs --tail 80 "$container"
     # Application errors go to files, not to the container's stdout.
-    docker exec m0-lite sh -c 'for f in $(find /var/log/bitwarden -name "*.log" -size +0); do echo "=== $f"; head -n 60 "$f" | cut -c1-600; done' ;;
-  stop) docker rm -f m0-lite >/dev/null ;;
+    docker exec "$container" sh -c 'for f in $(find /var/log/bitwarden -name "*.log" -size +0); do echo "=== $f"; head -n 60 "$f" | cut -c1-600; done' ;;
+  stop) docker rm -f "$container" >/dev/null ;;
   restore)
     mkdir -p "$2"
     docker run --rm "${common[@]}" -v "$2:/etc/bitwarden" -v "$3:/backups" \

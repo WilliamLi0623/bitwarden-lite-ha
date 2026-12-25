@@ -52,3 +52,18 @@ func TestRedact(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestValidateUplinkRejectsEdgeBackend(t *testing.T) {
+	if err := validateUplink("", -1); err == nil {
+		t.Fatal("negative uplink limit was accepted")
+	}
+	if err := validateUplink("http://127.0.0.1:8787", 1_000_000); err == nil {
+		t.Fatal("edge backend accepted an uplink limit it cannot enforce")
+	}
+	if err := validateUplink("", 1_000_000); err != nil {
+		t.Fatalf("file backend rejected a supported uplink limit: %v", err)
+	}
+	if err := validateUplink("http://127.0.0.1:8787", 0); err != nil {
+		t.Fatalf("edge backend rejected an unset uplink limit: %v", err)
+	}
+}

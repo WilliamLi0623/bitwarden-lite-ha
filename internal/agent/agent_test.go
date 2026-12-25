@@ -366,6 +366,25 @@ func TestStandbyWithoutTheKeyNeverClaims(t *testing.T) {
 	}
 }
 
+func TestStandbyWithStaleRecipientsNeverClaims(t *testing.T) {
+	c := newCluster(t)
+	offline, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := checkpoint.ParseRecipients(strings.NewReader(c.key.Recipient().String() + "\n" + offline.Recipient().String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := c.prepare("b")
+	b.config.Recipients = stale
+	b.run()
+	time.Sleep(2 * time.Second)
+	if s := c.status(); s.Epoch != 0 || b.starts.Load() != 0 {
+		t.Fatalf("claimed with stale recipients: %+v", s)
+	}
+}
+
 func TestBrokenCandidateStepsAside(t *testing.T) {
 	for name, onStart := range map[string]func(string) error{
 		"Lite does not start": func(string) error { return errors.New("no such image") },

@@ -1,0 +1,18 @@
+{
+  "synthetic": true,
+  "id": "F02",
+  "title": "executed",
+  "status": "PASS",
+  "backend_results": [
+    "files",
+    "edge"
+  ],
+  "source_host": "x366li-stuff",
+  "source_paths": [
+    "/home/x366li/bwha-m0-executed-files/result.log",
+    "/home/x366li/bwha-m0-executed-edge/result.log"
+  ],
+  "verified_check": "PASS executed: UNKNOWN attempt is absent after recovery",
+  "verified_utc": "2026-12-24T11:26:00Z",
+  "note": "Redacted summary only. No credentials, request bodies, or vault contents."
+}

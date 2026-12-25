@@ -43,7 +43,11 @@ def _check(run: dict) -> list[str]:
     # Published history must be one unbroken chain.
     parent, seq, epoch = baseline["manifest_hash"], baseline["seq"], baseline["epoch"]
     published, seen_parents = {}, set()
+    item_ids = set(baseline["items"])
     for commit in commits:
+        if commit["item_id"] in item_ids:
+            errors.append(f"item {commit['item_id']} was created more than once")
+        item_ids.add(commit["item_id"])
         if commit["parent"] in seen_parents:
             errors.append(f"fork: {commit['parent']} has two successors")
         seen_parents.add(commit["parent"])
@@ -55,6 +59,15 @@ def _check(run: dict) -> list[str]:
             errors.append(f"{commit['op_id']} published twice")
         published[commit["op_id"]] = commit
         parent, seq, epoch = commit["manifest_hash"], commit["seq"], max(epoch, commit["epoch"])
+
+    # Evidence must account for every observed epoch transition.
+    observed_epochs = {commit["epoch"] for commit in commits if commit["epoch"] > baseline["epoch"]}
+    takeover_epochs = [takeover["epoch"] for takeover in run["takeovers"]]
+    if len(takeover_epochs) != len(set(takeover_epochs)):
+        raise Invalid("duplicate takeover epoch")
+    missing_epochs = observed_epochs - set(takeover_epochs)
+    if missing_epochs:
+        raise Invalid(f"missing takeover evidence for epoch(s) {sorted(missing_epochs)}")
 
     # Every takeover is judged against its own frozen head.
     for takeover in run["takeovers"]:
@@ -119,9 +132,18 @@ def self_test() -> int:
     def revoked(r): r["commits"][2]["epoch"] = 1
     def stale_takeover(r): r["takeovers"][0]["frozen_seq"] = 0
     def rejected_published(r): r["client"][1]["outcome"] = REJECTED
+    def duplicate_item_id(r):
+        r["commits"][1]["item_id"] = r["commits"][0]["item_id"]
+        r["client"][1]["item_id"] = r["client"][0]["item_id"]
+        del r["restored"]["item-2"]
+        r["restored"]["item-1"] = "d-2"
+    def baseline_item_id_collision(r):
+        r["commits"][0]["item_id"] = "item-0"
+        r["client"][0]["item_id"] = "item-0"
 
     failures = [f"valid history rejected: {e}" for e in check(sample())]
-    bad = (lost, unknown_lost, corrupt, early_ack, ghost, fork, revoked, stale_takeover, rejected_published)
+    bad = (lost, unknown_lost, corrupt, early_ack, ghost, fork, revoked, stale_takeover,
+           rejected_published, duplicate_item_id, baseline_item_id_collision)
     for mutate in bad:
         run = copy.deepcopy(sample())
         mutate(run)
@@ -130,7 +152,8 @@ def self_test() -> int:
 
     def incomplete(r): r["evidence_complete"] = False
     def truncated(r): del r["restored"]
-    for mutate in (incomplete, truncated):
+    def missing_takeover(r): r["takeovers"] = []
+    for mutate in (incomplete, truncated, missing_takeover):
         run = copy.deepcopy(sample())
         mutate(run)
         try:

@@ -179,7 +179,17 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	return coordinator.Identity{}, 100 * time.Millisecond
 }
 
+func recipientID(r *checkpoint.Recipients) string {
+	if r == nil {
+		return ""
+	}
+	return r.ID()
+}
+
 func (a *Agent) qualify(ctx context.Context, head coordinator.Version) error {
+	if a.Recipients == nil || a.Recipients.ID() != head.Keys {
+		return fmt.Errorf("recipient set %q does not match published head %q", recipientID(a.Recipients), head.Keys)
+	}
 	if head == a.head {
 		return nil
 	}

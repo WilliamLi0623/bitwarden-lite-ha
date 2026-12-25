@@ -43,6 +43,16 @@ const usage = `usage: gateway-lab COMMAND [flags]
   tls      terminate HTTPS in front of -upstream and log request shapes
 `
 
+func validateUplink(edgeURL string, uplink int64) error {
+	if uplink < 0 {
+		return errors.New("-uplink-bps must be non-negative")
+	}
+	if edgeURL != "" && uplink > 0 {
+		return errors.New("-uplink-bps is unsupported with -edge; refusing an unthrottled measurement")
+	}
+	return nil
+}
+
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) < 2 {
@@ -84,6 +94,9 @@ func main() {
 	}
 	if (*remoteDir == "") == (*edgeURL == "") {
 		log.Fatal("exactly one of -remote and -edge is required")
+	}
+	if err := validateUplink(*edgeURL, *uplink); err != nil {
+		log.Fatal(err)
 	}
 	if *config == "" && !slices.Contains([]string{"rekey", "fetch"}, os.Args[1]) {
 		log.Fatal("-config is required")

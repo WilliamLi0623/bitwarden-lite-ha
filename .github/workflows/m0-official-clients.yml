@@ -50,8 +50,14 @@ jobs:
       - name: Audit of reads
         if: always() && matrix.mode == 'gateway'
         run: |
-          jq -rR 'fromjson? | select(.msg | test("^read (changed|left)")) | "audit \(.msg): \(.route) \(.changed // [] | join(", "))"' \
-            "$WORK/gateway.log" | sort | uniq -c | sed 's/^ */request /'
+          test -s "$WORK/gateway.log"
+          audit=$(jq -rR 'fromjson? | select(.msg | test("^read changed")) | "audit \(.msg): \(.route) \(.changed // [] | join(", "))"' "$WORK/gateway.log")
+          if [ -n "$audit" ]; then
+            printf '%s\n' "$audit" | sed 's/^/request /'
+            echo 'read audit detected a vault change' >&2
+            exit 1
+          fi
+          echo 'read audit found no vault changes'
       # Synthetic account only.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

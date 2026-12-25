@@ -1,0 +1,18 @@
+{
+  "synthetic": true,
+  "id": "F06",
+  "title": "published",
+  "status": "PASS",
+  "backend_results": [
+    "files",
+    "edge"
+  ],
+  "source_host": "x366li-stuff",
+  "source_paths": [
+    "/home/x366li/bwha-m0-f06-files/f06.log",
+    "/home/x366li/bwha-m0-f06-edge/f06.log"
+  ],
+  "verified_check": "PASS published: UNKNOWN attempt is present after recovery",
+  "verified_utc": "2026-12-24T11:26:00Z",
+  "note": "Redacted summary only. No credentials, request bodies, or vault contents."
+}

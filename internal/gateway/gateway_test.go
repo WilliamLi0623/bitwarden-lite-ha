@@ -237,15 +237,15 @@ func TestOnlySealedBytesReachTheStore(t *testing.T) {
 	}
 }
 
-// New recipients must get a readable head even if the next write changes nothing.
-func TestChangedKeysForceANewVersion(t *testing.T) {
+// Ordinary writes must reject a changed recipient set; rekey is explicit.
+func TestChangedKeysAreRejectedWithoutRekey(t *testing.T) {
 	r := newRig(t, func(c *Config, v *vault) {
 		c.Sealer = sealer("keys-2")
 		v.serve = func(http.ResponseWriter, *http.Request) {}
 	})
-	r.expect(t, "POST", "/identity/connect/token", "", 200)
-	r.expect(t, "POST", "/identity/connect/token", "", 200)
-	if head := r.coord.Head(); head.Seq != 2 || head.Keys != "keys-2" {
+	r.expect(t, "POST", "/identity/connect/token", "", 503)
+	r.expect(t, "POST", "/identity/connect/token", "", 503)
+	if head := r.coord.Head(); head.Seq != 1 || head.Keys != "keys-1" {
 		t.Fatalf("head %+v", head)
 	}
 }
@@ -413,7 +413,7 @@ func TestGatewayErrorsNeverSignTheUserOut(t *testing.T) {
 	r := newRig(t, func(c *Config, _ *vault) {
 		c.Store = storeFunc(func(string, []byte) error { return errors.New("down") })
 	})
-	r.expect(t, "POST", "/api/accounts/password", "", 404)
+	r.expect(t, "POST", "/api/accounts/password/unknown", "", 404)
 	r.expect(t, "GET", "/notifications/hub", "", 404)
 	r.expect(t, "POST", "/api/ciphers", "x", 504)
 	r.expect(t, "GET", "/api/sync", "", 503)
@@ -429,6 +429,7 @@ func TestClassify(t *testing.T) {
 		{"GET", "/api/sync", Read}, {"POST", "/identity/connect/token", Write},
 		{"POST", "/api/ciphers", Write}, {"DELETE", id, Write}, {"PUT", id + "/restore", Write},
 		{"POST", "/api/accounts/key-management/user-key-id", Write},
+		{"POST", "/api/accounts/password", Write},
 		{"POST", "/api/accounts/key-management/regenerate-keys", Deny},
 		{"GET", "/identity/.well-known/openid-configuration", Read},
 		{"POST", "/api/folders", Write}, {"DELETE", "/api/folders/0b0e7c1a-1111-4222-8333-444455556666", Write},
@@ -441,7 +442,7 @@ func TestClassify(t *testing.T) {
 		// Unlisted, bulk, or outside v1.
 		{"DELETE", "/api/ciphers", Deny}, {"POST", "/api/ciphers/purge", Deny},
 		{"POST", "/api/ciphers/bulk-shared-folders", Deny}, {"POST", id + "/share", Deny},
-		{"POST", id + "/attachment/v2", Deny}, {"POST", "/api/accounts/password", Deny},
+		{"POST", id + "/attachment/v2", Deny},
 		{"POST", "/identity/accounts/register/finish", Deny}, {"GET", "/admin", Deny},
 		{"GET", "/notifications/hub", Deny}, {"GET", "/api/new-thing", Deny},
 		// Spellings Lite could read differently.

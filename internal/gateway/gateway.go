@@ -292,6 +292,12 @@ func (g *Gateway) write(r *http.Request, body []byte, name string) (*response, e
 		return nil, errUnavailable
 	}
 	g.Reached("reserved")
+	if g.Sealer == nil || g.Sealer.ID() != parent.Keys {
+		if releaseErr := g.Coordinator.Release(g.Identity, op); releaseErr != nil {
+			return nil, fmt.Errorf("release stale recipient reservation: %w", releaseErr)
+		}
+		return nil, errUnavailable
+	}
 
 	// From here a disconnecting client must not interrupt the operation.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), g.OpTimeout)

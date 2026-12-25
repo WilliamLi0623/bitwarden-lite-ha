@@ -6,12 +6,18 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { call, digest, encryptItem, load, login, newItem, readItems, save, sync } from './client.mjs';
+import { appendFailureSample } from './result.mjs';
 
 const [ledgerPath, kinds, outPath] = process.argv.slice(2);
 const { WORK, LAB, EDGE, LITE_IMAGE, ENGINE = 'docker' } = process.env;
 const NODES = { a: 1, b: 2, c: 3 };
+const gatewayBase = Number(process.env.AUTO_GATEWAY_BASE ?? 8280);
+const upstreamBase = Number(process.env.AUTO_UPSTREAM_BASE ?? 8180);
+const tunnelBase = Number(process.env.AUTO_TUNNEL_BASE ?? 8380);
+const entryPort = Number(process.env.AUTO_ENTRY_PORT ?? 8090);
+const tlsPort = Number(process.env.AUTO_TLS_PORT ?? 8443);
 let ledger = load(ledgerPath);
-const gatewayOf = (node) => `http://127.0.0.1:${8280 + NODES[node]}`;
+const gatewayOf = (node) => `http://127.0.0.1:${gatewayBase + NODES[node]}`;
 const container = (node) => `bwha-lite-${node}`;
 const running = {};
 const log = (text) => console.log(`auto: ${text}`);
@@ -21,7 +27,7 @@ function startNode(node) {
   running[node] = spawn(LAB, ['agent', '-edge', EDGE, '-token', `${WORK}/keys/${node}.token`,
     '-identity', `${WORK}/keys/${node}.key`, '-recipients', `${WORK}/keys/recipients`,
     '-config', `${WORK}/node-${node}`, '-name', container(node), '-engine', ENGINE, '-image', LITE_IMAGE, '-env-file', `${WORK}/lite.env`,
-    '-upstream', `http://127.0.0.1:${8180 + NODES[node]}`, '-listen', `127.0.0.1:${8280 + NODES[node]}`, '-entry-key', `${WORK}/keys/${node}.entry`],
+    '-upstream', `http://127.0.0.1:${upstreamBase + NODES[node]}`, '-listen', `127.0.0.1:${gatewayBase + NODES[node]}`, '-entry-key', `${WORK}/keys/${node}.entry`],
   { stdio: ['ignore', out, out] });
 }
 // Stands in for each node's tunnel. Cutting it leaves the node itself healthy.
@@ -30,13 +36,13 @@ for (const node of Object.keys(NODES)) {
   const tunnel = tunnels[node] = { cut: false, sockets: new Set() };
   net.createServer((client) => {
     if (tunnel.cut) return client.destroy();
-    const upstream = net.connect(8280 + NODES[node], '127.0.0.1');
+    const upstream = net.connect(gatewayBase + NODES[node], '127.0.0.1');
     for (const [from, to] of [[client, upstream], [upstream, client]]) {
       tunnel.sockets.add(from);
       from.pipe(to);
       from.on('error', () => to.destroy()).on('close', () => { tunnel.sockets.delete(from); to.destroy(); });
     }
-  }).listen(8380 + NODES[node], '127.0.0.1');
+  }).listen(tunnelBase + NODES[node], '127.0.0.1');
 }
 function cutTunnel(node, cut) {
   tunnels[node].cut = cut;
@@ -116,7 +122,7 @@ try {
 
   // The unmodified official clients, through the entry Worker and the gateway.
   save(ledgerPath, ledger);
-  const tls = spawn(LAB, ['tls', '-upstream', 'http://127.0.0.1:8090', '-listen', '127.0.0.1:8443',
+    const tls = spawn(LAB, ['tls', '-upstream', `http://127.0.0.1:${entryPort}`, '-listen', `127.0.0.1:${tlsPort}`,
     '-cert', `${WORK}/tls.crt`, '-key', `${WORK}/tls.key`], { stdio: 'ignore' });
   try {
     await sleep(1000);
@@ -171,7 +177,7 @@ try {
     const after = await status();
     if (after.owner === old) throw new Error('the lost node became active again');
     const seconds = (ms) => Math.round(ms / 100) / 10;
-    samples.push({ kind, evicted, from: old, to: after.owner,
+    samples.push({ outcome: 'PASS', kind, evicted, from: old, to: after.owner,
       claimed_s: seconds(claimed), active_s: seconds(active), usable_s: seconds(total) });
     log(`round ${round} ${JSON.stringify(samples.at(-1))}`);
 
@@ -209,12 +215,16 @@ try {
   running[planned].kill('SIGTERM');
   reconcile(await usable(Date.now() + 120000));
   log(`planned handover usable after ${Math.round((performance.now() - started) / 100) / 10}s`);
-  samples.push({ kind: 'planned', from: planned, to: (await status()).owner, usable_s: Math.round((performance.now() - started) / 100) / 10 });
+  samples.push({ outcome: 'PASS', kind: 'planned', from: planned, to: (await status()).owner, usable_s: Math.round((performance.now() - started) / 100) / 10 });
 } catch (error) {
   failure = error;
 } finally {
+  if (failure) {
+    appendFailureSample(samples, failure);
+  }
   save(ledgerPath, ledger);
-  fs.writeFileSync(outPath, JSON.stringify({ arch: process.arch, items: Object.keys(ledger.acknowledged).length, samples }, null, 2) + '\n');
+  fs.writeFileSync(outPath, JSON.stringify({ arch: process.arch, items: Object.keys(ledger.acknowledged).length,
+    outcome: failure ? 'FAIL' : 'PASS', failure: failure ? String(failure) : undefined, samples }, null, 2) + '\n');
   for (const node of Object.keys(NODES)) {
     running[node]?.kill('SIGKILL');
     try { docker('rm', '-f', '-v', container(node)); } catch {}

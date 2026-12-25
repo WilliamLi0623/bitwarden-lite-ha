@@ -158,11 +158,15 @@ async function readItems(session) {
   const { userKey, ciphers } = await sync(session);
   const read = {};
   for (const cipher of ciphers) {
+    // Sync may include tombstones; exclude them so a failed restore appears as
+    // a missing acknowledged item instead of a valid read.
+    if (cipher.deletedDate) continue;
     // Official clients give each item its own key, wrapped by the user key.
     const key = cipher.key ? decrypt(cipher.key, userKey) : userKey;
     const text = (value) => decrypt(value, key).toString('utf8');
     const source = cipher.login ?? JSON.parse(cipher.data);
     const item = { name: text(cipher.name), username: text(source.username), password: text(source.password) };
+    if (Object.hasOwn(read, item.name)) throw new Error(`duplicate cipher name: ${item.name}`);
     read[item.name] = digest(item);
   }
   return read;
