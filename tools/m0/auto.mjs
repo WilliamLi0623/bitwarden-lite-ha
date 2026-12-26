@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { call, digest, encryptItem, load, login, newItem, readItems, save, sync } from './client.mjs';
+import { EACH_S } from './auto-limits.mjs';
 import { appendFailureSample } from './result.mjs';
 
 const [ledgerPath, kinds, outPath] = process.argv.slice(2);
@@ -174,6 +175,9 @@ try {
     const total = performance.now() - started;
     await watch;
     reconcile(seen);
+    // The plan's limit for a single takeover. The p95 is checked over all runs
+    // together, by auto-limits.mjs.
+    if (total > EACH_S * 1000) throw new Error(`${kind} takeover was usable after ${Math.round(total / 1000)} s, the limit is ${EACH_S} s`);
     const after = await status();
     if (after.owner === old) throw new Error('the lost node became active again');
     const seconds = (ms) => Math.round(ms / 100) / 10;

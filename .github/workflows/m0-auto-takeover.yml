@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, gateway-prototype]
-    paths: [edge/**, internal/**, cmd/**, go.mod, go.sum, tools/m0/auto*, tools/m0/client.mjs, tools/m0/official-*.mjs, tools/m0/lite.sh, .github/workflows/m0-auto-takeover.yml]
+    paths: [edge/**, internal/**, cmd/**, go.mod, go.sum, tools/m0/auto*, tools/m0/result.mjs, tools/m0/client.mjs, tools/m0/official-*.mjs, tools/m0/lite.sh, .github/workflows/m0-auto-takeover.yml]
 
 permissions:
   contents: read
@@ -55,3 +55,20 @@ jobs:
         with:
           name: auto-${{ matrix.runner }}-${{ matrix.batch }}
           path: ${{ env.WORK }}/auto.json
+
+  limits:
+    # The plan: every takeover usable within 180 s, 95 % of them within 120 s.
+    name: takeover time limits
+    needs: auto
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --pattern 'auto-*' --dir results
+        env: { GH_TOKEN: "${{ github.token }}", RUN: "${{ github.run_id }}" }
+      - run: ls results/*/auto.json | wc -l | grep -qx 4 && node tools/m0/auto-limits.mjs results/*/auto.json
