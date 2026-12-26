@@ -536,7 +536,10 @@ func TestOneSlowAnswerDoesNotReplaceLite(t *testing.T) {
 	first := c.waitActive("a")
 	for range 3 { // two misses in a row, then an answer, never three misses
 		a.misses.Store(2)
-		for seen := a.probes.Load(); a.probes.Load() < seen+4; {
+		for seen, end := a.probes.Load(), time.Now().Add(20*time.Second); a.probes.Load() < seen+4; {
+			if time.Now().After(end) {
+				t.Fatalf("Lite was probed %d times, want %d", a.probes.Load(), seen+4)
+			}
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
@@ -550,14 +553,12 @@ func TestClaimWhoseAnswerWasLostIsTakenUp(t *testing.T) {
 	a := c.prepare("a")
 	// One call tries four times. All of them reach the coordinator, none answers.
 	a.loseClaims.Store(4)
-	started := time.Now()
 	a.run()
 	s := c.waitActive("a")
+	// A node that waits for the ticket to run out claims again: epoch 2, one
+	// failed claim.
 	if s.Epoch != 1 || s.FailedClaims != 0 {
 		t.Fatalf("the node waited for its own ticket to run out: %+v", s)
-	}
-	if waited := time.Since(started); waited >= ticket {
-		t.Fatalf("taking up the claim took %v, the ticket lasts %v", waited, ticket)
 	}
 	if left := a.loseClaims.Load(); left > 0 {
 		t.Fatalf("%d of the lost claims were never sent", left)
