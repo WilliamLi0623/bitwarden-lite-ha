@@ -136,8 +136,9 @@ func (d Container) Answers(ctx context.Context) bool {
 			return false
 		}
 		defer reply.Body.Close()
-		io.Copy(io.Discard, reply.Body)
-		return reply.StatusCode == http.StatusOK
+		// The headers alone prove little: the body may never arrive.
+		_, err = io.Copy(io.Discard, reply.Body)
+		return err == nil && reply.StatusCode == http.StatusOK
 	}
 	return ok("POST", "/identity/accounts/prelogin/password", `{"email":"ready@example.com"}`) && ok("GET", "/api/config", "")
 }

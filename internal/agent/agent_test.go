@@ -70,6 +70,8 @@ type fakeLite struct {
 	arrived chan struct{} // gets a value when a delayed write reaches Lite
 	status  atomic.Int64  // answer to writes, 200 by default
 	stuck   atomic.Bool   // the process is there, but requests get no answer
+	misses  atomic.Int64  // how many of the next probes get no answer
+	probes  atomic.Int64  // how many probes there were
 	starts  atomic.Int64
 }
 
@@ -133,6 +135,10 @@ func (f *fakeLite) Running(context.Context) bool {
 	return f.dir != ""
 }
 func (f *fakeLite) Answers(ctx context.Context) bool {
+	defer f.probes.Add(1)
+	if f.misses.Add(-1) >= 0 {
+		return false
+	}
 	if f.stuck.Load() {
 		<-ctx.Done()
 		return false
@@ -525,17 +531,17 @@ func TestHungLiteIsReplaced(t *testing.T) {
 func TestOneSlowAnswerDoesNotReplaceLite(t *testing.T) {
 	c := newCluster(t)
 	a := c.prepare("a")
-	a.config.ProbeEvery, a.config.ProbeTimeout = 100*time.Millisecond, 200*time.Millisecond
+	a.config.ProbeEvery, a.config.ProbeTimeout = 50*time.Millisecond, time.Second
 	a.run()
 	first := c.waitActive("a")
-	for range 3 { // two misses in a row, never three
-		a.stuck.Store(true)
-		time.Sleep(450 * time.Millisecond)
-		a.stuck.Store(false)
-		time.Sleep(500 * time.Millisecond)
+	for range 3 { // two misses in a row, then an answer, never three misses
+		a.misses.Store(2)
+		for seen := a.probes.Load(); a.probes.Load() < seen+4; {
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	if s := c.status(); s.Epoch != first.Epoch || s.Phase != "ACTIVE" {
-		t.Fatalf("Lite was replaced after fewer than %d misses in a row: %+v", probeMisses, s)
+		t.Fatalf("Lite was replaced after two misses in a row: %+v", s)
 	}
 }
 

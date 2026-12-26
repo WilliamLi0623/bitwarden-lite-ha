@@ -195,6 +195,9 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	if status.Phase == "UNINITIALIZED" {
 		return coordinator.Identity{}, a.Poll
 	}
+	if status.Phase != "RECOVERING" || status.TicketLeftMS <= 0 {
+		a.claimUnknown = false // whatever became of that claim, its ticket is gone
+	}
 	before := a.head
 	// Fetch ahead of time, so a takeover does not start with a download, and
 	// never claim with a head this node cannot decrypt.
@@ -363,7 +366,10 @@ func (a *Agent) watch(ctx context.Context, session *edge.Session, g *gateway.Gat
 	probing, stop := context.WithCancel(ctx)
 	defer stop()
 	hung := make(chan struct{}, 1)
-	go a.probe(probing, hung)
+	probed := make(chan struct{})
+	go func() { defer close(probed); a.probe(probing, hung) }()
+	// The next epoch must not start with the probe of this one still running.
+	defer func() { stop(); <-probed }()
 	for n := 1; ; n++ {
 		select {
 		case <-ctx.Done():
