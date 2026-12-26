@@ -145,6 +145,8 @@ try {
     await call('POST', '/api/ciphers', { token: session.token, body: encryptItem(last, userKey) });
     ledger.acknowledged[last.name] = digest(last);
 
+    // The clock starts with the fault, so removing what the node left counts too.
+    const started = performance.now();
     if (kind === 'unreachable') {
       cutTunnel(old, true);
     } else if (kind === 'freeze') {
@@ -158,7 +160,6 @@ try {
       docker('rm', '-f', '-v', container(old));
       fs.rmSync(`${WORK}/node-${old}`, { recursive: true, force: true });
     }
-    const started = performance.now();
     let claimed, active, evicted = false;
     const watch = (async () => {
       while (!active) {
