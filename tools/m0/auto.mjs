@@ -176,12 +176,15 @@ try {
     const total = performance.now() - started;
     await watch;
     reconcile(seen);
+    const seconds = (ms) => Math.round(ms / 100) / 10;
     // The plan's limit for a single takeover. The p95 is checked over all runs
-    // together, by auto-limits.mjs.
-    if (total > EACH_S * 1000) throw new Error(`${kind} takeover was usable after ${Math.round(total / 1000)} s, the limit is ${EACH_S} s`);
+    // together, by auto-limits.mjs, and a takeover that was too slow counts there too.
+    if (total > EACH_S * 1000) {
+      throw Object.assign(new Error(`${kind} takeover was usable after ${(total / 1000).toFixed(1)} s, the limit is ${EACH_S} s`),
+        { sample: { kind, evicted, from: old, claimed_s: seconds(claimed), active_s: seconds(active), usable_s: seconds(total) } });
+    }
     const after = await status();
     if (after.owner === old) throw new Error('the lost node became active again');
-    const seconds = (ms) => Math.round(ms / 100) / 10;
     samples.push({ outcome: 'PASS', kind, evicted, from: old, to: after.owner,
       claimed_s: seconds(claimed), active_s: seconds(active), usable_s: seconds(total) });
     log(`round ${round} ${JSON.stringify(samples.at(-1))}`);

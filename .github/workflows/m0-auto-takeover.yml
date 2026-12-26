@@ -53,7 +53,8 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: auto-${{ matrix.runner }}-${{ matrix.batch }}
+          # The attempt is in the name, so the limits job never reads a result of an earlier attempt.
+          name: auto-${{ matrix.runner }}-${{ matrix.batch }}-attempt${{ github.run_attempt }}
           path: ${{ env.WORK }}/auto.json
 
   limits:
@@ -69,13 +70,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24 }
-      # Only the artifacts of this attempt, also when failed jobs are run again.
+      # Only the results of this attempt. After "re-run failed jobs" the batches
+      # that were not run again have none, and this job fails: run all jobs again.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: auto-*, path: results }
+        with: { pattern: "auto-*-attempt${{ github.run_attempt }}", path: results }
       - name: Check the results that exist, then that all four exist
         run: |
-          found=$(find results -name auto.json | wc -l)
+          # No result at all leaves no directory, and a single one is not put in a directory of its own.
+          mkdir -p results
+          mapfile -t files < <(find results -name auto.json | sort)
           code=0
-          [ "$found" -eq 0 ] || node tools/m0/auto-limits.mjs results/*/auto.json || code=1
-          [ "$found" -eq 4 ] || { echo "FAIL $found of 4 batches left a result"; code=1; }
+          [ "${#files[@]}" -eq 0 ] || node tools/m0/auto-limits.mjs "${files[@]}" || code=1
+          [ "${#files[@]}" -eq 4 ] || { echo "FAIL ${#files[@]} of 4 batches left a result in this attempt"; code=1; }
           exit "$code"

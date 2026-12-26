@@ -24,3 +24,9 @@ assert.match(limitErrors([{ outcome: 'PASS', samples: [] }]).join(), /no takeove
 assert.match(limitErrors([run([], [{ outcome: 'PASS', kind: 'planned', usable_s: 3 }])]).join(), /no takeover was measured/);
 assert.match(limitErrors([{ outcome: 'FAIL', samples: [{ outcome: 'FAIL', failure: 'x' }] }]).join(), /outcome is FAIL/);
 assert.match(limitErrors([run([], [{ outcome: 'PASS', kind: 'kill' }])]).join(), /no usable time/);
+// A takeover that failed for being too slow keeps its time: it counts in the p95 and is named.
+const slow = { outcome: 'FAIL', samples: [...Array(19).fill({ outcome: 'PASS', kind: 'kill', usable_s: 50 }),
+  { outcome: 'FAIL', kind: 'freeze', usable_s: 185.4, failure: 'x' }, { outcome: 'FAIL', kind: 'kill', usable_s: 130, failure: 'y' }] };
+assert.match(limitErrors([slow]).join(), /freeze took 185.4 s, the limit is 180 s/);
+assert.match(limitErrors([slow]).join(), /p95 over 21 takeovers is 130 s/);
+assert.match(limitErrors([slow]).join(), /a kill sample is FAIL/);

@@ -22,11 +22,13 @@ export function limitErrors(results) {
     const unplanned = (result.samples ?? []).filter((s) => s.kind !== 'planned');
     if (!unplanned.length) errors.push(`${name}: no takeover was measured`);
     for (const sample of unplanned) {
-      if (sample.outcome !== 'PASS' || !Number.isFinite(sample.usable_s)) {
+      // A failed sample that was measured counts with its time, it is not left out.
+      if (!Number.isFinite(sample.usable_s)) {
         errors.push(`${name}: a ${sample.kind ?? 'takeover'} sample has no usable time`);
       } else {
         times.push(sample.usable_s);
         if (sample.usable_s > EACH_S) errors.push(`${name}: ${sample.kind} took ${sample.usable_s} s, the limit is ${EACH_S} s`);
+        else if (sample.outcome !== 'PASS') errors.push(`${name}: a ${sample.kind ?? 'takeover'} sample is ${sample.outcome}`);
       }
     }
   }
