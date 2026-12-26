@@ -105,7 +105,10 @@ func (d Container) Start(ctx context.Context, dir string) error {
 		return err
 	}
 	for {
-		if d.answers(ctx) {
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		ok := d.Answers(probe)
+		cancel()
+		if ok {
 			return nil
 		}
 		if !d.Running(ctx) {
@@ -119,10 +122,9 @@ func (d Container) Start(ctx context.Context, dir string) error {
 	}
 }
 
-// answers asks both services for something that needs the database.
-func (d Container) answers(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+// Answers asks both services for something that needs the database. Neither
+// request changes the vault.
+func (d Container) Answers(ctx context.Context) bool {
 	ok := func(method, path, body string) bool {
 		request, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d%s", d.Port, path), strings.NewReader(body))
 		if err != nil {

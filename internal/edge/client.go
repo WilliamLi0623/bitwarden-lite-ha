@@ -44,6 +44,13 @@ type refusal struct {
 func (r *refusal) Error() string { return r.err.Error() }
 func (r *refusal) Unwrap() error { return r.err }
 
+// Decided reports whether err is the coordinator's own answer. Any other error
+// leaves open whether the call took effect.
+func Decided(err error) bool {
+	var r *refusal
+	return errors.As(err, &r)
+}
+
 const (
 	callTimeout  = 10 * time.Second
 	maxBundle    = 90 << 20
