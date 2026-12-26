@@ -64,9 +64,11 @@ type fakeLite struct {
 	mu      sync.Mutex
 	dir     string
 	onStart func(dir string) error
-	hang    atomic.Bool  // Start never finishes
-	gaveUp  atomic.Int64 // how long the last hanging Start was allowed to take
-	status  atomic.Int64 // answer to writes, 200 by default
+	hang    atomic.Bool   // Start never finishes
+	gaveUp  atomic.Int64  // how long the last hanging Start was allowed to take
+	delay   atomic.Int64  // how long a write takes
+	arrived chan struct{} // gets a value when a delayed write reaches Lite
+	status  atomic.Int64  // answer to writes, 200 by default
 	starts  atomic.Int64
 }
 
@@ -76,7 +78,7 @@ func sqlite(dir, sql string) (string, error) {
 }
 
 func newFakeLite(t *testing.T) *fakeLite {
-	f := &fakeLite{}
+	f := &fakeLite{arrived: make(chan struct{}, 8)}
 	f.status.Store(200)
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -87,6 +89,10 @@ func newFakeLite(t *testing.T) *fakeLite {
 		}
 		if r.Method == http.MethodPost {
 			body, _ := io.ReadAll(r.Body)
+			if wait := time.Duration(f.delay.Load()); wait > 0 {
+				f.arrived <- struct{}{}
+				time.Sleep(wait)
+			}
 			if _, err := sqlite(dir, fmt.Sprintf("INSERT INTO item VALUES('%s')", body)); err != nil {
 				w.WriteHeader(500)
 				return
@@ -449,4 +455,37 @@ func TestStartWindowEndsWithTheTicket(t *testing.T) {
 	if took := time.Duration(b.gaveUp.Load()); took > ticket {
 		t.Fatalf("Lite was given %v to start, but the ticket lasts %v", took, ticket)
 	}
+}
+
+func TestPlannedStopFinishesTheWriteThatIsRunning(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a").run()
+	c.waitActive("a")
+	// Longer than the 2 s that an owner who lost its lease grants, so that
+	// only the long grace of a planned stop lets this write finish.
+	a.delay.Store(int64(3 * time.Second))
+	status := make(chan int, 1)
+	go func() {
+		// 503 means Lite never saw the request; see expect.
+		code, _ := a.do("POST", "/api/ciphers", "slow")
+		for end := time.Now().Add(10 * time.Second); code == 503 && time.Now().Before(end); {
+			time.Sleep(100 * time.Millisecond)
+			code, _ = a.do("POST", "/api/ciphers", "slow")
+		}
+		status <- code
+	}()
+	select {
+	case <-a.arrived:
+	case code := <-status:
+		t.Fatalf("the write ended with %d before it reached Lite", code)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the write never reached Lite")
+	}
+	a.stop()
+	if code := <-status; code != 200 {
+		t.Fatalf("the running write ended with %d", code)
+	}
+	b := c.prepare("b").run()
+	c.waitActive("b")
+	b.expect("GET", "/api/sync", "", 200, "seed,slow")
 }

@@ -31,6 +31,8 @@ func (d Container) engine(ctx context.Context, args ...string) (string, error) {
 	var problems bytes.Buffer
 	cmd := exec.CommandContext(ctx, d.Engine, args...)
 	cmd.Stderr = &problems
+	// A helper that inherited the pipes must not keep a killed command waiting.
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", d.Engine, args[0], err, bytes.TrimSpace(problems.Bytes()))
@@ -45,7 +47,22 @@ func (d Container) Stop() error {
 	if d.Engine == "podman" { // Docker already succeeds without a container
 		args = append(args, "--ignore", "--time", "5")
 	}
-	_, err := d.engine(ctx, append(args, d.Name)...)
+	args = append(args, d.Name)
+	_, err := d.engine(ctx, args...)
+	// After the whole service was killed, Podman's records still name a helper
+	// process that is gone, and the first command to notice fails. Debian's
+	// Podman 5.4 has repaired them by then, so asking again is enough there.
+	// Ubuntu's 4.9 needs to be told, which in turn crashes 5.4: hence the order.
+	lost := func(err error) bool {
+		return err != nil && d.Engine == "podman" && strings.Contains(err.Error(), "podman system migrate")
+	}
+	if lost(err) {
+		_, err = d.engine(ctx, args...)
+	}
+	if lost(err) {
+		d.engine(ctx, "system", "migrate")
+		_, err = d.engine(ctx, args...)
+	}
 	return err
 }
 
