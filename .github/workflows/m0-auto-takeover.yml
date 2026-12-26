@@ -60,6 +60,9 @@ jobs:
     # The plan: every takeover usable within 180 s, 95 % of them within 120 s.
     name: takeover time limits
     needs: auto
+    # Also after a failed batch: that is when the times matter most, and a
+    # missing result is reported here.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
