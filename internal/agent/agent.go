@@ -31,6 +31,9 @@ type Lite interface {
 	// Start returns once Lite answers requests that need its database.
 	Start(ctx context.Context, dir string) error
 	Running(ctx context.Context) bool
+	// Answers reports whether Lite answers a request that needs its database
+	// before ctx ends. A hung Lite is still running.
+	Answers(ctx context.Context) bool
 	// Stop must be safe to call at any time, also for a leftover instance.
 	Stop() error
 }
@@ -48,8 +51,15 @@ type Config struct {
 	// Lite gets as long to start as the recovery ticket lasts, since the claim
 	// is gone after that. This can only shorten it.
 	StartTimeout time.Duration
-	Log          *slog.Logger
+	// How often the active node asks Lite itself for an answer, and how long
+	// one answer may take. Three misses in a row hand the cluster over. Zero
+	// means 10 s and 15 s: a small host under load answers slowly, and a wrong
+	// alarm costs a whole takeover.
+	ProbeEvery, ProbeTimeout time.Duration
+	Log                      *slog.Logger
 }
+
+const probeMisses = 3
 
 type Agent struct {
 	Config
@@ -59,6 +69,9 @@ type Agent struct {
 	sealed []byte
 	// When the recovery ticket of the current claim runs out, if known.
 	ticketUntil time.Time
+	// A claim was sent and its outcome never arrived. The coordinator may hold
+	// a recovery ticket for this very node.
+	claimUnknown bool
 	// Receives once if the listener fails.
 	stopped <-chan error
 }
@@ -158,6 +171,7 @@ func (a *Agent) sleep(ctx context.Context, d time.Duration) {
 // standby waits until this node has claimed the cluster.
 func (a *Agent) standby(ctx context.Context) (coordinator.Identity, error) {
 	boot := rand.Text()
+	a.claimUnknown = false // an older claim used another boot and cannot be taken up
 	a.Log.Info("standby")
 	for ctx.Err() == nil {
 		id, wait := a.look(ctx, boot)
@@ -181,6 +195,9 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	if status.Phase == "UNINITIALIZED" {
 		return coordinator.Identity{}, a.Poll
 	}
+	if status.Phase != "RECOVERING" || status.TicketLeftMS <= 0 {
+		a.claimUnknown = false // whatever became of that claim, its ticket is gone
+	}
 	before := a.head
 	// Fetch ahead of time, so a takeover does not start with a download, and
 	// never claim with a head this node cannot decrypt.
@@ -200,13 +217,21 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 		return coordinator.Identity{}, a.Poll
 	}
 	if left := time.Duration(max(status.LeaseLeftMS, status.TicketLeftMS)) * time.Millisecond; left > 0 {
-		return coordinator.Identity{}, min(left, a.Poll)
+		// The ticket may be this node's own, from a claim whose answer was lost.
+		// Claiming again with the same boot returns that claim, or says that
+		// someone else holds it. Without this the node would wait for its own
+		// ticket to run out.
+		mine := a.claimUnknown && status.Phase == "RECOVERING" && status.TicketLeftMS > 0
+		if !mine {
+			return coordinator.Identity{}, min(left, a.Poll)
+		}
 	}
 	if ctx.Err() != nil {
 		return coordinator.Identity{}, 0 // asked to stop: do not take the cluster now
 	}
 	asked := time.Now()
 	id, ticket, err := a.Client.ClaimTicket(boot, a.head)
+	a.claimUnknown = err != nil && !edge.Decided(err)
 	if err == nil {
 		a.ticketUntil = time.Time{}
 		if ticket > 0 {
@@ -217,6 +242,10 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	}
 	if errors.Is(err, edge.ErrTooSoon) {
 		return coordinator.Identity{}, a.Poll
+	}
+	if a.claimUnknown {
+		a.Log.Warn("claim got no answer", "error", err)
+		return coordinator.Identity{}, a.Poll / 4
 	}
 	a.Log.Info("claim refused", "error", err)
 	return coordinator.Identity{}, 100 * time.Millisecond
@@ -334,10 +363,19 @@ func (a *Agent) lead(ctx context.Context, id coordinator.Identity) (served bool,
 func (a *Agent) watch(ctx context.Context, session *edge.Session, g *gateway.Gateway) error {
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
+	probing, stop := context.WithCancel(ctx)
+	defer stop()
+	hung := make(chan struct{}, 1)
+	probed := make(chan struct{})
+	go func() { defer close(probed); a.probe(probing, hung) }()
+	// The next epoch must not start with the probe of this one still running.
+	defer func() { stop(); <-probed }()
 	for n := 1; ; n++ {
 		select {
 		case <-ctx.Done():
 			return errors.New("asked to stop")
+		case <-hung:
+			return errors.New("Lite stopped answering")
 		case err := <-a.stopped:
 			return fmt.Errorf("gateway stopped: %w", err)
 		case <-tick.C:
@@ -349,6 +387,42 @@ func (a *Agent) watch(ctx context.Context, session *edge.Session, g *gateway.Gat
 			return errors.New("the local vault may hold unpublished changes")
 		case n%10 == 0 && !a.Lite.Running(ctx) && ctx.Err() == nil:
 			return errors.New("Lite is not running")
+		}
+	}
+}
+
+// probe tells hung once Lite has missed several answers in a row. The engine
+// only knows whether the process exists, and reads that time out do not mark
+// the vault dirty, so nothing else notices a Lite that hangs.
+func (a *Agent) probe(ctx context.Context, hung chan<- struct{}) {
+	every, limit := a.ProbeEvery, a.ProbeTimeout
+	if every <= 0 {
+		every = 10 * time.Second
+	}
+	if limit <= 0 {
+		limit = 15 * time.Second
+	}
+	for missed := 0; ; {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+		one, cancel := context.WithTimeout(ctx, limit)
+		ok := a.Lite.Answers(one)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if ok {
+			missed = 0
+			continue
+		}
+		missed++
+		a.Log.Warn("Lite did not answer", "missed", missed, "of", probeMisses)
+		if missed == probeMisses {
+			hung <- struct{}{}
+			return
 		}
 	}
 }

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { call, digest, encryptItem, load, login, newItem, readItems, save, sync } from './client.mjs';
+import { EACH_S } from './auto-limits.mjs';
 import { appendFailureSample } from './result.mjs';
 
 const [ledgerPath, kinds, outPath] = process.argv.slice(2);
@@ -144,6 +145,8 @@ try {
     await call('POST', '/api/ciphers', { token: session.token, body: encryptItem(last, userKey) });
     ledger.acknowledged[last.name] = digest(last);
 
+    // The clock starts with the fault, so removing what the node left counts too.
+    const started = performance.now();
     if (kind === 'unreachable') {
       cutTunnel(old, true);
     } else if (kind === 'freeze') {
@@ -157,7 +160,6 @@ try {
       docker('rm', '-f', '-v', container(old));
       fs.rmSync(`${WORK}/node-${old}`, { recursive: true, force: true });
     }
-    const started = performance.now();
     let claimed, active, evicted = false;
     const watch = (async () => {
       while (!active) {
@@ -174,9 +176,15 @@ try {
     const total = performance.now() - started;
     await watch;
     reconcile(seen);
+    const seconds = (ms) => Math.round(ms / 100) / 10;
+    // The plan's limit for a single takeover. The p95 is checked over all runs
+    // together, by auto-limits.mjs, and a takeover that was too slow counts there too.
+    if (total > EACH_S * 1000) {
+      throw Object.assign(new Error(`${kind} takeover was usable after ${(total / 1000).toFixed(1)} s, the limit is ${EACH_S} s`),
+        { sample: { kind, evicted, from: old, claimed_s: seconds(claimed), active_s: seconds(active), usable_s: seconds(total) } });
+    }
     const after = await status();
     if (after.owner === old) throw new Error('the lost node became active again');
-    const seconds = (ms) => Math.round(ms / 100) / 10;
     samples.push({ outcome: 'PASS', kind, evicted, from: old, to: after.owner,
       claimed_s: seconds(claimed), active_s: seconds(active), usable_s: seconds(total) });
     log(`round ${round} ${JSON.stringify(samples.at(-1))}`);

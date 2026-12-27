@@ -69,6 +69,9 @@ type fakeLite struct {
 	delay   atomic.Int64  // how long a write takes
 	arrived chan struct{} // gets a value when a delayed write reaches Lite
 	status  atomic.Int64  // answer to writes, 200 by default
+	stuck   atomic.Bool   // the process is there, but requests get no answer
+	misses  atomic.Int64  // how many of the next probes get no answer
+	probes  atomic.Int64  // how many probes there were
 	starts  atomic.Int64
 }
 
@@ -130,6 +133,17 @@ func (f *fakeLite) Running(context.Context) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.dir != ""
+}
+func (f *fakeLite) Answers(ctx context.Context) bool {
+	defer f.probes.Add(1)
+	if f.misses.Add(-1) >= 0 {
+		return false
+	}
+	if f.stuck.Load() {
+		<-ctx.Done()
+		return false
+	}
+	return f.Running(ctx)
 }
 func (f *fakeLite) Stop() error { f.mu.Lock(); defer f.mu.Unlock(); f.dir = ""; return nil }
 
@@ -220,11 +234,13 @@ func (c *cluster) waitActive(node string) edge.Status {
 
 type node struct {
 	*fakeLite
-	t      *testing.T
-	url    string
-	cut    atomic.Bool // drops the link to the coordinator, both ways
-	stop   func()
-	config Config
+	t   *testing.T
+	url string
+	cut atomic.Bool // drops the link to the coordinator, both ways
+	// How many claims still reach the coordinator without their answer coming back.
+	loseClaims atomic.Int64
+	stop       func()
+	config     Config
 }
 
 func (c *cluster) prepare(name string) *node {
@@ -235,6 +251,10 @@ func (c *cluster) prepare(name string) *node {
 	forward.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
 	link := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if n.cut.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		if r.URL.Path == "/v1/claim" && n.loseClaims.Add(-1) >= 0 {
+			forward.ServeHTTP(httptest.NewRecorder(), r)
 			panic(http.ErrAbortHandler)
 		}
 		forward.ServeHTTP(w, r)
@@ -488,4 +508,60 @@ func TestPlannedStopFinishesTheWriteThatIsRunning(t *testing.T) {
 	b := c.prepare("b").run()
 	c.waitActive("b")
 	b.expect("GET", "/api/sync", "", 200, "seed,slow")
+}
+
+func TestHungLiteIsReplaced(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a")
+	a.config.ProbeEvery, a.config.ProbeTimeout = 100*time.Millisecond, 200*time.Millisecond
+	a.run()
+	first := c.waitActive("a")
+	// Long enough for several probes: a healthy Lite must not be given up.
+	time.Sleep(2 * time.Second)
+	if s := c.status(); s.Epoch != first.Epoch || s.Phase != "ACTIVE" {
+		t.Fatalf("a healthy Lite was replaced: %+v", s)
+	}
+	a.stuck.Store(true) // the container is still there, reads would only time out
+	c.wait("a to give up the hung Lite", func(s edge.Status) bool { return s.Epoch > first.Epoch || s.Phase != "ACTIVE" })
+	a.stuck.Store(false)
+	c.wait("a new epoch", func(s edge.Status) bool { return s.Phase == "ACTIVE" && s.Epoch > first.Epoch })
+	a.expect("GET", "/api/sync", "", 200, "seed")
+}
+
+func TestOneSlowAnswerDoesNotReplaceLite(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a")
+	a.config.ProbeEvery, a.config.ProbeTimeout = 50*time.Millisecond, time.Second
+	a.run()
+	first := c.waitActive("a")
+	for range 3 { // two misses in a row, then an answer, never three misses
+		a.misses.Store(2)
+		for seen, end := a.probes.Load(), time.Now().Add(20*time.Second); a.probes.Load() < seen+4; {
+			if time.Now().After(end) {
+				t.Fatalf("Lite was probed %d times, want %d", a.probes.Load(), seen+4)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if s := c.status(); s.Epoch != first.Epoch || s.Phase != "ACTIVE" {
+		t.Fatalf("Lite was replaced after two misses in a row: %+v", s)
+	}
+}
+
+func TestClaimWhoseAnswerWasLostIsTakenUp(t *testing.T) {
+	c := newCluster(t)
+	a := c.prepare("a")
+	// One call tries four times. All of them reach the coordinator, none answers.
+	a.loseClaims.Store(4)
+	a.run()
+	s := c.waitActive("a")
+	// A node that waits for the ticket to run out claims again: epoch 2, one
+	// failed claim.
+	if s.Epoch != 1 || s.FailedClaims != 0 {
+		t.Fatalf("the node waited for its own ticket to run out: %+v", s)
+	}
+	if left := a.loseClaims.Load(); left > 0 {
+		t.Fatalf("%d of the lost claims were never sent", left)
+	}
+	a.expect("GET", "/api/sync", "", 200, "seed")
 }
