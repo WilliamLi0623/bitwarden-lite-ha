@@ -240,7 +240,8 @@ type node struct {
 	// How many claims still reach the coordinator without their answer coming back.
 	loseClaims atomic.Int64
 	yields     atomic.Int64 // how many times it began to let others go first
-	onFetch    func()       // runs before a bundle is downloaded
+	fetches    atomic.Int64 // how many bundles it asked for
+	onFetch    func()       // runs before a bundle is downloaded, not on the test's goroutine
 	stop       func()
 	config     Config
 }
@@ -259,8 +260,11 @@ func (c *cluster) prepare(name string) *node {
 			forward.ServeHTTP(httptest.NewRecorder(), r)
 			panic(http.ErrAbortHandler)
 		}
-		if r.URL.Path == "/v1/object" && n.onFetch != nil {
-			n.onFetch()
+		if r.URL.Path == "/v1/object" {
+			n.fetches.Add(1)
+			if n.onFetch != nil {
+				n.onFetch()
+			}
 		}
 		forward.ServeHTTP(w, r)
 	}))
@@ -641,22 +645,60 @@ func TestYieldingStandbyDoesNotWaitForACandidateThatFailed(t *testing.T) {
 }
 
 func TestYieldingStandbyUsesTheStatusFromAfterItsDownload(t *testing.T) {
+	for name, cut := range map[string]bool{"answered": false, "no answer at first": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newCluster(t)
+			b := c.prepare("b")
+			b.config.Yield, b.config.Poll = true, 3*time.Second
+			other, head := c.client("c", simulator), c.status().Head
+			failed := make(chan struct{})
+			b.onFetch = sync.OnceFunc(func() { // another candidate claims and fails meanwhile
+				defer close(failed)
+				id, _, err := other.ClaimTicket("boot", head)
+				if err == nil {
+					err = other.Resign(id)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				b.cut.Store(cut) // this download still goes through
+			})
+			b.run()
+			<-failed
+			if cut {
+				time.Sleep(3 * time.Second) // longer than one call keeps trying
+				b.cut.Store(false)
+			}
+			c.waitActive("b")
+			if n := b.yields.Load(); n != 0 {
+				t.Fatalf("b let others go first %d times after a candidate had failed", n)
+			}
+		})
+	}
+}
+
+func TestStandbyFetchesWhatWasPublishedDuringItsDownload(t *testing.T) {
 	c := newCluster(t)
+	a := c.prepare("a").run()
+	c.waitActive("a")
 	b := c.prepare("b")
-	b.config.Yield, b.config.Poll = true, 20*time.Second
-	b.onFetch = sync.OnceFunc(func() { // another candidate claims and fails meanwhile
-		other := c.client("c", simulator)
-		id, _, err := other.ClaimTicket("boot", c.status().Head)
-		if err == nil {
-			err = other.Resign(id)
+	b.config.Yield, b.config.Poll = true, 3*time.Second
+	b.onFetch = sync.OnceFunc(func() {
+		code, _ := a.do("POST", "/api/ciphers", "new")
+		for end := time.Now().Add(10 * time.Second); code == 503 && time.Now().Before(end); { // see expect
+			time.Sleep(100 * time.Millisecond)
+			code, _ = a.do("POST", "/api/ciphers", "new")
 		}
-		if err != nil {
-			t.Error(err)
+		if code != 200 {
+			t.Errorf("the write ended with %d", code)
 		}
+		a.stop()
 	})
 	b.run()
-	c.waitActive("b")
-	if n := b.yields.Load(); n != 0 {
-		t.Fatalf("b let others go first %d times after a candidate had failed", n)
+	b.waitYield()
+	if n := b.fetches.Load(); n != 2 {
+		t.Fatalf("b began to wait after %d downloads, want 2", n)
 	}
+	c.waitActive("b")
+	b.expect("GET", "/api/sync", "", 200, "seed,new")
 }
