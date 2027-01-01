@@ -48,9 +48,10 @@ openssl rand -hex 32 >"$WORK/stage/entry.key"
 cp "$WORK/keys/recipients" "$here/node-install.sh" "$WORK/stage/"
 printf '%s\n' BW_DOMAIN=localhost BW_INSTALLATION_ID=11111111-1111-4111-8111-111111111111 \
   BW_INSTALLATION_KEY=synthetic globalSettings__pushRelayBaseUri= >"$WORK/stage/lite.env"
-printf '%s\n' NODE=a EDGE_URL=$edge "LITE_IMAGE=$LITE_IMAGE" NO_TUNNEL=1 >"$WORK/stage/node.env"
+printf '%s\n' NODE=a EDGE_URL=$edge "LITE_IMAGE=$LITE_IMAGE" NO_TUNNEL=1 YIELD=0 >"$WORK/stage/node.env"
 sudo bash "$WORK/stage/node-install.sh"
 wait_active 1
+grep -q -- -yield /etc/systemd/system/bwha-lab-agent.service && die 'the node yields without being told to'
 say "active under systemd with rootless Podman"
 
 network >"$WORK/network.after"
@@ -72,9 +73,11 @@ pgrep -u bwha-lab -f 'dotnet|nginx' >/dev/null && die 'Lite outlived the agent'
 wait_active 2
 say 'recovered after the agent was killed'
 
+echo YIELD=1 >>"$WORK/stage/node.env" # alone, so it must still take over
 sudo sh -c 'umask 077; exec bash "$1"' sh "$WORK/stage/node-install.sh" # as lab.sh runs it
 wait_active 3
-say 'installing again works'
+grep -q -- ' -yield$' /etc/systemd/system/bwha-lab-agent.service || die 'the node was not told to yield'
+say 'installing again works, and a yielding node takes over when it is alone'
 # Everything of the lab user must belong to one of the two services.
 stray=$(for pid in $(pgrep -u bwha-lab); do
   sudo grep -q 'bwha-lab-\(agent\|tunnel\)\.service' "/proc/$pid/cgroup" 2>/dev/null || ps -ww -o pid=,args= -p "$pid" || true

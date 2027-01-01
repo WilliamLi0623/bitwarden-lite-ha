@@ -154,8 +154,9 @@ nodes)
     # under 800 MB it needs swap. So bound the swap there instead. That caps
     # what the lab can take; it does not keep other services out of swap.
     small=$(remote "$node" "awk '/^MemTotal/{print (\$2 < 2000000)}' /proc/meminfo")
-    [ "$small" = 0 ] && swap=infinity || swap=600M
-    printf '%s\n' MEMORY_MAX=800M "MEMORY_SWAP_MAX=$swap" "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
+    # Lite also takes minutes to start there, so let a larger host go first.
+    [ "$small" = 0 ] && swap=infinity yield='' || swap=600M yield=1
+    printf '%s\n' MEMORY_MAX=800M "MEMORY_SWAP_MAX=$swap" "YIELD=$yield" "NODE=$node" "EDGE_URL=https://$COORDINATOR_HOST" "LITE_IMAGE=$image" \
       "ENTRY_HOST=$ENTRY_HOST" "TUNNEL_ID=$tunnel" "TUNNEL_HOST=$(origin "$node")" >"$stage/node.env"
     tar -C "$stage" -cf - . | remote "$node" 'set -e; umask 077; dir=$(mktemp -d); trap "rm -rf $dir" EXIT; tar -C "$dir" -xf -; bash "$dir/node-install.sh"'
     rm -rf "$stage"
