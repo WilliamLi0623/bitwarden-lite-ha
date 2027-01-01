@@ -215,8 +215,11 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	}
 	if status.Head != before {
 		// Let the coordinator know at once that this node has the new head.
-		if _, err := a.Client.Standby(a.head); err != nil {
+		// The download may have taken a while, so go on with what it says now.
+		if fresh, err := a.Client.Standby(a.head); err != nil {
 			a.Log.Warn("coordinator is unreachable", "error", err)
+		} else {
+			status = fresh
 		}
 	}
 	if status.Phase == "BLOCKED" {

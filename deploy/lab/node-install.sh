@@ -8,7 +8,7 @@ set -euo pipefail
 umask 022
 cd "$(dirname "$0")"
 . ./node.env # NODE EDGE_URL LITE_IMAGE, and TUNNEL_ID TUNNEL_HOST unless NO_TUNNEL
-# YIELD=1 makes this node let other standbys take over first.
+# YIELD=1, and only 1, makes this node let other standbys take over first.
 user=bwha-lab etc=/etc/bwha-lab lib=/usr/local/lib/bwha-lab home=/var/lib/bwha-lab
 port=8281
 
@@ -52,6 +52,8 @@ for file in node.key node.token entry.key recipients lite.env; do
   install -m 600 -o "$user" -g "$user" "$file" "$etc/secrets/$file"
 done
 
+yield=''
+[ "${YIELD:-}" != 1 ] || yield=' -yield'
 cat >/etc/systemd/system/bwha-lab-agent.service <<UNIT
 [Unit]
 Description=bitwarden-lite-ha lab node (synthetic data only)
@@ -67,7 +69,7 @@ Environment=HOME=$home XDG_CONFIG_HOME=$home/.config XDG_DATA_HOME=$home/.local/
 ExecStart=$lib/gateway-lab agent -edge $EDGE_URL -token $etc/secrets/node.token -identity $etc/secrets/node.key \\
   -recipients $etc/secrets/recipients -entry-key $etc/secrets/entry.key -env-file $etc/secrets/lite.env \\
   -config /run/bwha-lab/node -name bwha-lab-lite -engine podman -image $LITE_IMAGE \\
-  -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port${YIELD:+ -yield}
+  -upstream http://127.0.0.1:8181 -listen 127.0.0.1:$port$yield
 # A stop signals the agent alone. It lets running requests finish (40 s at
 # most), hands the cluster over and stops Lite itself. Whatever is left in
 # the service's group once the agent is gone, also after a crash, is killed.

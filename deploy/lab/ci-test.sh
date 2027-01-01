@@ -48,9 +48,10 @@ openssl rand -hex 32 >"$WORK/stage/entry.key"
 cp "$WORK/keys/recipients" "$here/node-install.sh" "$WORK/stage/"
 printf '%s\n' BW_DOMAIN=localhost BW_INSTALLATION_ID=11111111-1111-4111-8111-111111111111 \
   BW_INSTALLATION_KEY=synthetic globalSettings__pushRelayBaseUri= >"$WORK/stage/lite.env"
-printf '%s\n' NODE=a EDGE_URL=$edge "LITE_IMAGE=$LITE_IMAGE" NO_TUNNEL=1 >"$WORK/stage/node.env"
+printf '%s\n' NODE=a EDGE_URL=$edge "LITE_IMAGE=$LITE_IMAGE" NO_TUNNEL=1 YIELD= >"$WORK/stage/node.env"
 sudo bash "$WORK/stage/node-install.sh"
 wait_active 1
+grep -q -- -yield /etc/systemd/system/bwha-lab-agent.service && die 'the node yields without being told to'
 say "active under systemd with rootless Podman"
 
 network >"$WORK/network.after"
