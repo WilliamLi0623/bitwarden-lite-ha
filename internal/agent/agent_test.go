@@ -565,3 +565,54 @@ func TestClaimWhoseAnswerWasLostIsTakenUp(t *testing.T) {
 	}
 	a.expect("GET", "/api/sync", "", 200, "seed")
 }
+
+func TestYieldingStandbyLetsAnotherClaimFirst(t *testing.T) {
+	c := newCluster(t)
+	b := c.prepare("b")
+	b.config.Yield, b.config.Poll = true, 4*time.Second
+	b.run()
+	time.Sleep(time.Second) // b sees the free cluster long before c does
+	c.prepare("c").run()
+	if s := c.waitActive("c"); s.Epoch != 1 {
+		t.Fatalf("b did not yield: %+v", s)
+	}
+}
+
+func TestYieldingStandbyTakesOverAloneAndYieldsEachTime(t *testing.T) {
+	c := newCluster(t)
+	const poll = 2 * time.Second
+	b := c.prepare("b")
+	b.config.Yield, b.config.Poll = true, poll
+	began := time.Now()
+	b.run()
+	time.Sleep(poll / 4)
+	other := c.prepare("c").run()
+	c.waitActive("c")
+	// Keep b waiting for longer than it yields. That must not count next time.
+	time.Sleep(time.Until(began.Add(2 * poll)))
+	stopping := time.Now()
+	other.stop()
+	c.wait("b to claim", func(s edge.Status) bool { return s.Owner == "b" })
+	if waited := time.Since(stopping); waited < poll*3/2 {
+		t.Fatalf("b yielded for only %v", waited)
+	}
+	c.waitActive("b")
+	b.expect("GET", "/api/sync", "", 200, "seed")
+}
+
+func TestYieldingStandbyDoesNotWaitForACandidateThatFailed(t *testing.T) {
+	c := newCluster(t)
+	broken := c.prepare("c")
+	broken.onStart = func(string) error { return errors.New("no such image") }
+	broken.run()
+	c.wait("c to fail", func(s edge.Status) bool { return s.Phase == "RECOVERING" && s.TicketLeftMS == 0 })
+	broken.stop()
+	b := c.prepare("b")
+	b.config.Yield, b.config.Poll = true, 20*time.Second
+	began := time.Now()
+	b.run()
+	c.waitActive("b")
+	if waited := time.Since(began); waited >= b.config.Poll {
+		t.Fatalf("b waited %v for a candidate that had failed", waited)
+	}
+}

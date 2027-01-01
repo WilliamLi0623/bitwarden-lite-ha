@@ -72,9 +72,11 @@ pgrep -u bwha-lab -f 'dotnet|nginx' >/dev/null && die 'Lite outlived the agent'
 wait_active 2
 say 'recovered after the agent was killed'
 
+echo YIELD=1 >>"$WORK/stage/node.env" # alone, so it must still take over
 sudo sh -c 'umask 077; exec bash "$1"' sh "$WORK/stage/node-install.sh" # as lab.sh runs it
 wait_active 3
-say 'installing again works'
+grep -q -- ' -yield$' /etc/systemd/system/bwha-lab-agent.service || die 'the node was not told to yield'
+say 'installing again works, and a yielding node takes over when it is alone'
 # Everything of the lab user must belong to one of the two services.
 stray=$(for pid in $(pgrep -u bwha-lab); do
   sudo grep -q 'bwha-lab-\(agent\|tunnel\)\.service' "/proc/$pid/cgroup" 2>/dev/null || ps -ww -o pid=,args= -p "$pid" || true

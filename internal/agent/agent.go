@@ -48,6 +48,10 @@ type Config struct {
 	EntryKey   []byte   // shared with the entry; nil accepts unsigned requests (lab only)
 	WorkDir    string   // owned by the agent; holds decrypted data while active
 	Poll       time.Duration
+	// Yield makes this node let others go first: it claims a free cluster only
+	// after every other standby has had a chance to look. For hosts on which
+	// Lite starts slowly. It never keeps the node from taking over.
+	Yield bool
 	// Lite gets as long to start as the recovery ticket lasts, since the claim
 	// is gone after that. This can only shorten it.
 	StartTimeout time.Duration
@@ -72,6 +76,9 @@ type Agent struct {
 	// A claim was sent and its outcome never arrived. The coordinator may hold
 	// a recovery ticket for this very node.
 	claimUnknown bool
+	// When a yielding node first saw the cluster free, and in which epoch.
+	freeSince time.Time
+	freeEpoch int
 	// Receives once if the listener fails.
 	stopped <-chan error
 }
@@ -226,6 +233,9 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 			return coordinator.Identity{}, min(left, a.Poll)
 		}
 	}
+	if left := a.yieldFor(status); left > 0 {
+		return coordinator.Identity{}, min(left, a.Poll)
+	}
 	if ctx.Err() != nil {
 		return coordinator.Identity{}, 0 // asked to stop: do not take the cluster now
 	}
@@ -249,6 +259,24 @@ func (a *Agent) look(ctx context.Context, boot string) (coordinator.Identity, ti
 	}
 	a.Log.Info("claim refused", "error", err)
 	return coordinator.Identity{}, 100 * time.Millisecond
+}
+
+// yieldFor returns how much longer this node leaves a free cluster to others.
+func (a *Agent) yieldFor(status edge.Status) time.Duration {
+	// RECOVERING means that the last candidate failed. That one may well be the
+	// node to yield to, and it tries again after two polls. Waiting here would
+	// let it fail over and over until the cluster is blocked.
+	if !a.Yield || status.Phase == "RECOVERING" {
+		return 0
+	}
+	// Every claim starts a new epoch, so this is the same free spell only as
+	// long as the epoch stays the same.
+	if a.freeSince.IsZero() || a.freeEpoch != status.Epoch {
+		a.freeSince, a.freeEpoch = time.Now(), status.Epoch
+		a.Log.Info("cluster is free, letting others go first", "epoch", status.Epoch)
+	}
+	// Others look once per poll. The other half is for jitter and slow calls.
+	return time.Until(a.freeSince.Add(a.Poll * 3 / 2))
 }
 
 func recipientID(r *checkpoint.Recipients) string {
