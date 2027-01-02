@@ -279,7 +279,11 @@ async function verifyFails(path) {
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       // From the proxy in front of Lite, so nothing was refused yet.
-      if ([502, 503, 504].includes(error.status) && attempt < 15) { await sleep(2000); continue; }
+      if ([502, 503, 504].includes(error.status)) {
+        if (attempt === 15) throw error;
+        await sleep(2000);
+        continue;
+      }
       console.log(`login refused as expected with HTTP ${error.status}`);
       return;
     }

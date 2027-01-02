@@ -86,6 +86,9 @@ func TestEitherKeyOpensTheBundle(t *testing.T) {
 		if err := got.WriteDir(dir); err == nil {
 			t.Fatal("restored over an existing directory")
 		}
+		if _, err := os.Stat(filepath.Join(dir, database)); err != nil {
+			t.Fatalf("the refused restore touched the existing directory: %v", err)
+		}
 	}
 }
 
