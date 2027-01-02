@@ -73,7 +73,7 @@ async function reachable(env: Env, node: string): Promise<boolean> {
   if (!origin) return false;
   try {
     const headers = await headersFor(env, new Headers(), node, 0, "GET", HEALTH, "");
-    const reply = await fetch(origin + HEALTH, { headers, redirect: "manual", signal: AbortSignal.timeout(PROBE_LIMIT_MS) });
+    const reply = await fetch(origin + HEALTH, { headers, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(PROBE_LIMIT_MS) });
     await reply.body?.cancel();
     return reply.headers.has(MARK);
   } catch {
@@ -148,8 +148,10 @@ export default {
     ctx.waitUntil(watch());
 
     try {
+      // Not from the cache: anyone can ask the origin's own hostname for a file
+      // and so decide what the cache holds.
       const reply = await fetch(origin + target, {
-        method: request.method, headers, body: bodiless ? null : request.body, redirect: "manual", signal: abort.signal,
+        method: request.method, headers, body: bodiless ? null : request.body, redirect: "manual", cache: "no-store", signal: abort.signal,
       });
       if (!reply.headers.has(MARK)) {
         // Something between us and the gateway answered, for example a tunnel

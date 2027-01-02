@@ -89,6 +89,18 @@ func TestEitherKeyOpensTheBundle(t *testing.T) {
 	}
 }
 
+func TestFailedRestoreLeavesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "x")
+	// The second name needs a directory where the first one put a file.
+	b := Bundle{files: map[string][]byte{"a": []byte("secret"), "a/b": nil}}
+	if err := b.WriteDir(dir); err == nil {
+		t.Fatal("an impossible bundle was restored")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("decrypted files were left behind: %v", err)
+	}
+}
+
 func TestOpenRefuses(t *testing.T) {
 	standby, offline := newKey(t), newKey(t)
 	r := recipients(t, standby, offline)

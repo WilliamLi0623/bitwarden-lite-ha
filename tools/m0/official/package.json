@@ -1,0 +1,9 @@
+{
+  "name": "bwha-official-clients",
+  "private": true,
+  "description": "The official CLI and a browser driver for the M0 tests, locked with everything they need.",
+  "dependencies": {
+    "@bitwarden/cli": "2026.11.2",
+    "playwright-core": "1.66.1"
+  }
+}

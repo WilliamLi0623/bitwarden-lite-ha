@@ -15,6 +15,10 @@ port=8281
 if [ -e /etc/bwha-lab ] && [ ! -e "$etc/installed-by-lab" ]; then
   echo "$etc exists but was not made by this script" >&2; exit 1
 fi
+# Removing the lab deletes this account, so never adopt someone else's.
+if [ ! -e "$etc/installed-by-lab" ] && id "$user" >/dev/null 2>&1; then
+  echo "the account $user exists but was not made by this script" >&2; exit 1
+fi
 if ss -ltnH "sport = :$port or sport = :8181" | grep -q . && ! systemctl is-active -q bwha-lab-agent; then
   echo "port $port or 8181 is already in use" >&2; exit 1
 fi

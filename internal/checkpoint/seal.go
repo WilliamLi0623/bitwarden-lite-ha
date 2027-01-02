@@ -181,11 +181,17 @@ func Open(data []byte, v coordinator.Version, identities ...age.Identity) (Bundl
 	return Bundle{State: v.State, files: files}, nil
 }
 
-// WriteDir unpacks the bundle. The target must not already exist.
-func (b Bundle) WriteDir(dir string) error {
+// WriteDir unpacks the bundle. The target must not already exist. If that fails
+// halfway, no decrypted file is left behind.
+func (b Bundle) WriteDir(dir string) (err error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(dir))
+		}
+	}()
 	for _, name := range b.names() {
 		target := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {

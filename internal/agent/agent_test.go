@@ -40,6 +40,10 @@ var (
 
 func TestMain(m *testing.M) {
 	if _, err := exec.LookPath("sqlite3"); err != nil || !edgetest.Installed() {
+		if os.Getenv("BWHA_REQUIRE_EDGE") != "" {
+			fmt.Println("sqlite3 is not installed")
+			os.Exit(1)
+		}
 		os.Exit(m.Run())
 	}
 	state, err := os.MkdirTemp("", "bwha-agent-")

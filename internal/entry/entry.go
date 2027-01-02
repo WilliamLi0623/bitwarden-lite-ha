@@ -44,12 +44,16 @@ type Guard struct {
 func (g Guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	epoch, ip, ok := g.verify(r)
 	if !ok {
+		// Cloudflare caches answers for paths like /x.js, a 404 too. This one must
+		// not take the place of the real file.
+		w.Header().Set("Cache-Control", "no-store")
 		http.NotFound(w, r)
 		return
 	}
 	// Tells the entry that it is really talking to this gateway.
 	w.Header().Set(markHeader, strconv.Itoa(g.Epoch()))
-	if r.URL.Path == healthPath {
+	// As it was sent: the entry refuses this path, but signs other spellings of it.
+	if r.RequestURI == healthPath {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
