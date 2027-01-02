@@ -2,7 +2,7 @@
 
 客户端只访问一个域名。入口 Worker 查出当前主节点，把请求转给它。代码在 [edge/entry](../edge/entry)，源站一侧在 [internal/entry](../internal/entry)。
 
-> **只在本地模拟器中验证过。** 没有真实域名、Tunnel 或 Cloudflare Access。
+> 本页的结果来自本地模拟器。它后来也部署到了真实域名和 Tunnel 上的实验环境，见 [real-lab.md](real-lab.md)。Cloudflare Access 没有用过。
 
 ## 转发规则
 
@@ -56,7 +56,7 @@
 
 ## 未完成
 
-- 真实域名、Tunnel、Access、证书和跨区域延迟。
+- Access，以及真实环境中的跨区域延迟。
 - 客户端地址已传到网关，再由网关写入 `X-Forwarded-For`，但没有验证 Lite 是否采用它做限流和设备记录。
 - 撤权被冷却时间拒绝后，后续失败请求仍会反复触发探测，多用一些 Durable Object 请求。
 - 每次转发要查一次路由，1 秒内复用。真实流量下的额度占用尚未测量。

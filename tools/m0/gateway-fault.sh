@@ -81,6 +81,7 @@ if [ -z "$simulator" ]; then
   [ ! -e "$WORK/stranger" ]
   # Nothing stored is readable without a key, except age's own header. The half
   # object of F04 counts too.
+  [ -n "$(find "$WORK/remote/objects" -type f -print -quit)" ] || { echo 'no stored object was found' >&2; exit 1; }
   find "$WORK/remote/objects" -type f | while read -r file; do
     [ "$(head -c 21 "$file")" = age-encryption.org/v1 ] || { echo "plaintext object $file" >&2; exit 1; }
   done

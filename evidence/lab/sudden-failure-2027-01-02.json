@@ -38,7 +38,22 @@
         "present": 0,
         "absent": 1
       },
-      "items": 2006
+      "items": 2006,
+      "agent_log": {
+        "saw_free_and_waited": {
+          "b": "17:08:33.382",
+          "c": "17:08:33.321"
+        },
+        "claims": [
+          {
+            "node": "c",
+            "epoch": 36,
+            "at": "17:08:48.753",
+            "lite_start_ms": 145558,
+            "total_ms": 146580
+          }
+        ]
+      }
     },
     {
       "kind": "kill",
@@ -62,7 +77,35 @@
         "absent": 1
       },
       "items": 2010,
-      "note": "epoch went from 36 to 38"
+      "note": "claimed_s and active_s are from epoch 37, which was given up after a quarantine; the rest is from epoch 38",
+      "agent_log": {
+        "saw_free_and_waited": {
+          "b": "17:14:33.423"
+        },
+        "claims": [
+          {
+            "node": "b",
+            "epoch": 37,
+            "at": "17:14:48.721",
+            "lite_start_ms": 254082,
+            "total_ms": 256104
+          },
+          {
+            "node": "b",
+            "epoch": 38,
+            "at": "17:20:00.803",
+            "lite_start_ms": 183779,
+            "total_ms": 185220
+          }
+        ],
+        "quarantined": {
+          "epoch": 37,
+          "at": "17:19:36.728",
+          "route": "/identity/connect/token",
+          "error": "forward: context deadline exceeded"
+        }
+      },
+      "group": "MULTI: KIX was already offline"
     },
     {
       "kind": "kill",
@@ -83,7 +126,21 @@
         "present": 0,
         "absent": 1
       },
-      "items": 2014
+      "items": 2014,
+      "agent_log": {
+        "saw_free_and_waited": {
+          "c": "17:27:19.868"
+        },
+        "claims": [
+          {
+            "node": "a",
+            "epoch": 39,
+            "at": "17:27:20.433",
+            "lite_start_ms": 26294,
+            "total_ms": 26503
+          }
+        ]
+      }
     },
     {
       "kind": "freeze",
@@ -110,9 +167,26 @@
           "503"
         ],
         "asked": 21,
-        "rest": "0 active running active running",
         "epoch_kept": true,
-        "seq_kept": true
+        "seq_kept": true,
+        "request": "POST /api/ciphers, signed for the old epoch; one sent before the thaw, 20 after",
+        "decrypted_directories_left": 0
+      },
+      "agent_log": {
+        "saw_free_and_waited": {
+          "b": "17:29:17.652",
+          "c": "17:29:17.196"
+        },
+        "claims": [
+          {
+            "node": "c",
+            "epoch": 40,
+            "at": "17:29:32.599",
+            "lite_start_ms": 139032,
+            "total_ms": 140145
+          }
+        ],
+        "old_owner_stepped_down": "17:33:48.972"
       }
     },
     {
@@ -140,9 +214,25 @@
           "503"
         ],
         "asked": 21,
-        "rest": "0 active running active running",
         "epoch_kept": true,
-        "seq_kept": true
+        "seq_kept": true,
+        "request": "POST /api/ciphers, signed for the old epoch; one sent before the thaw, 20 after",
+        "decrypted_directories_left": 0
+      },
+      "agent_log": {
+        "saw_free_and_waited": {
+          "b": "17:35:15.724"
+        },
+        "claims": [
+          {
+            "node": "a",
+            "epoch": 41,
+            "at": "17:35:15.966",
+            "lite_start_ms": 22585,
+            "total_ms": 22811
+          }
+        ],
+        "old_owner_stepped_down": "17:36:05.064"
       }
     },
     {
@@ -164,7 +254,22 @@
         "present": 0,
         "absent": 1
       },
-      "items": 2027
+      "items": 2027,
+      "agent_log": {
+        "saw_free_and_waited": {
+          "b": "17:37:29.317",
+          "c": "17:37:29.030"
+        },
+        "claims": [
+          {
+            "node": "b",
+            "epoch": 42,
+            "at": "17:37:44.827",
+            "lite_start_ms": 180964,
+            "total_ms": 182294
+          }
+        ]
+      }
     },
     {
       "kind": "kill",
@@ -185,7 +290,21 @@
         "present": 0,
         "absent": 1
       },
-      "items": 2031
+      "items": 2031,
+      "agent_log": {
+        "saw_free_and_waited": {
+          "c": "17:44:19.986"
+        },
+        "claims": [
+          {
+            "node": "a",
+            "epoch": 43,
+            "at": "17:44:20.195",
+            "lite_start_ms": 23405,
+            "total_ms": 23620
+          }
+        ]
+      }
     }
   ],
   "ledger": {
@@ -430,5 +549,9 @@
         "outcome": "unknown, absent"
       }
     ]
+  },
+  "p95_s": {
+    "all": 661.5,
+    "single_failures_only": 333.1
   }
 }

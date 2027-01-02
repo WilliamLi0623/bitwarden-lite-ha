@@ -24,6 +24,9 @@ case "$1" in
       -v "$2:/etc/bitwarden" -v "$3:/backups" "$LITE_IMAGE" >/dev/null
     # Lite answers 200 while migrations are still running, so HTTP alone is not
     # readiness. Also require the applied-migration count to hold still for 10s.
+    # Count only while both answer 200: an nginx worker that could not reach the
+    # backends while they started keeps answering 502 for 10s, whatever the
+    # others say.
     last='' stable=0
     for _ in $(seq 90); do
       code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
@@ -31,9 +34,9 @@ case "$1" in
       api=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$port/api/config" || true)
       applied=$(docker exec "$container" sqlite3 -readonly /etc/bitwarden/vault.db \
         'SELECT count(*) FROM __EFMigrationsHistory' 2>/dev/null || true)
-      if [ -n "$applied" ] && [ "$applied" = "$last" ]; then stable=$((stable + 1)); else stable=0; fi
+      if [ -n "$applied" ] && [ "$applied" = "$last" ] && [ "$code" = 200 ] && [ "$api" = 200 ]; then stable=$((stable + 1)); else stable=0; fi
       last=$applied
-      if [ "$code" = 200 ] && [ "$api" = 200 ] && [ "$stable" -ge 5 ]; then
+      if [ "$stable" -ge 6 ]; then
         echo "ready after ${SECONDS}s with $applied migrations"; exit 0
       fi
       if docker logs "$container" 2>&1 | grep -q 'entered FATAL state'; then break; fi

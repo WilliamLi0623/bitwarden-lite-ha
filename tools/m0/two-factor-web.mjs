@@ -19,6 +19,7 @@ let step = 0;
 // Never capture the setup key: screenshots are uploaded.
 const shot = (name) => page.screenshot({ path: `${shots}/${phase}-${++step}-${name}.png` });
 
+let secretShown = false; // from then on a screenshot could hold the setup key
 try {
   await page.goto(`${base}/#/login`);
   await page.locator('input[type=email]').fill(ledger.email);
@@ -40,6 +41,7 @@ try {
     const row = page.locator('bit-item, li, tr').filter({ hasText: 'Authenticator app' }).first();
     await shot('settings');
     await row.getByRole('button', { name: 'Manage' }).click();
+    secretShown = true;
     const dialog = page.getByRole('dialog');
     await dialog.locator('input[type=password]').fill(ledger.password);
     await dialog.getByRole('button', { name: 'Continue' }).click();
@@ -53,7 +55,7 @@ try {
   save(path, ledger);
   console.log(`PASS official web two-step ${phase}`);
 } catch (error) {
-  if (!ledger.twoFactor || phase === 'login') await shot('failure');
+  if (!secretShown) await shot('failure');
   const text = (await page.locator('body').innerText()).replace(/[A-Z2-7 ]{32,}/gi, '...');
   console.log(`web url ${page.url()}\n${text.slice(0, 1500)}`);
   throw error;

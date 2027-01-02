@@ -208,6 +208,11 @@ try {
         // Lite itself would answer 401 here, so anything but 503 means it was reached.
         if (reply && reply.status !== 503) throw new Error(`the frozen node answered ${reply.status} after waking up`);
         if (reply) refused++;
+        // Writes ask the coordinator first, so only a read shows that the node
+        // itself knows its lease is over. Lite would answer this one with 200.
+        const read = await fetch(`${gatewayOf(old)}/api/config`,
+          { headers: signed(old, before.epoch, 'GET', '/api/config') }).catch(() => undefined);
+        if (read && read.status !== 503) throw new Error(`the frozen node answered a read with ${read.status} after waking up`);
         await sleep(100);
       }
       if (!refused) throw new Error('the frozen node never answered, so nothing shows that it refuses');

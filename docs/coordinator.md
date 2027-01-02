@@ -2,7 +2,7 @@
 
 协调器决定谁是主节点，以及哪个版本是正式版本。它是一个 Cloudflare Worker，每个集群对应一个 SQLite Durable Object，加密恢复包存在 R2。代码在 [edge/coordinator](../edge/coordinator)，Go 客户端在 [internal/edge](../internal/edge)。
 
-> **只在 Cloudflare 的本地模拟器中验证过，没有部署到真实账号。**
+> 本页的结果来自 Cloudflare 的本地模拟器。它后来也部署到了真实 Cloudflare 的实验环境，见 [real-lab.md](real-lab.md)。
 
 ## 状态
 
@@ -49,7 +49,7 @@
 
 ## 未完成
 
-- 在真实 Cloudflare 上验证：R2 条件写入、跨区域延迟、免费额度、Durable Object 重启。
+- 在真实 Cloudflare 上专门验证：R2 条件写入、跨区域延迟、免费额度、Durable Object 重启。实验环境只跑过正常读写和接管。
 - 每节点独立 Tunnel。入口 Worker 见 [entry.md](entry.md)。
 - 计划中的 Durable Object 定时唤醒。目前租约过期由候选下一次申领时判断，不需要它也能正确接管。
 - 旧恢复包的清理、维护态、令牌轮换流程和外部初始化标记（用于发现 Durable Object 状态整体丢失）。
