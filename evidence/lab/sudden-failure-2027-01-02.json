@@ -1,0 +1,191 @@
+{
+  "date": "2027-01-02",
+  "commit": "9f0a4dd",
+  "data": "synthetic only",
+  "hosts": {
+    "a": "KIX, arm64, 12 GB",
+    "b": "TYO, amd64, 1 GB, -yield",
+    "c": "SJC, amd64, 1 GB, -yield"
+  },
+  "settings": {
+    "lease_s": 30,
+    "poll_s": 10,
+    "ticket_s": 600
+  },
+  "limits": {
+    "each_s": 180,
+    "p95_s": 120
+  },
+  "clock": "seconds since the fault command was sent; usable_s ends when a new session has written an item and another new session has read it back",
+  "outcome": "FAIL",
+  "samples": [
+    {
+      "kind": "kill",
+      "from": "a",
+      "offline": [],
+      "at": "2027-01-02T17:08:14.673Z",
+      "outcome": "FAIL",
+      "to": "c",
+      "epoch": 36,
+      "claimed_s": 35.2,
+      "active_s": 181.1,
+      "entry_down_s": 1.2,
+      "entry_up_s": 182.4,
+      "usable_s": 287.2,
+      "acked_before": 3,
+      "acked_after_fault": 0,
+      "interrupted": {
+        "present": 0,
+        "absent": 1
+      },
+      "items": 2006
+    },
+    {
+      "kind": "kill",
+      "from": "c",
+      "offline": [
+        "a"
+      ],
+      "at": "2027-01-02T17:14:13.873Z",
+      "outcome": "FAIL",
+      "to": "b",
+      "epoch": 38,
+      "claimed_s": 35.2,
+      "active_s": 291.5,
+      "entry_down_s": 1.3,
+      "entry_up_s": 534.5,
+      "usable_s": 661.5,
+      "acked_before": 3,
+      "acked_after_fault": 0,
+      "interrupted": {
+        "present": 0,
+        "absent": 1
+      },
+      "items": 2010,
+      "note": "epoch went from 36 to 38"
+    },
+    {
+      "kind": "kill",
+      "from": "b",
+      "offline": [],
+      "at": "2027-01-02T17:27:00.751Z",
+      "outcome": "PASS",
+      "to": "a",
+      "epoch": 39,
+      "claimed_s": 20.7,
+      "active_s": 46.7,
+      "entry_down_s": 1.5,
+      "entry_up_s": 47.5,
+      "usable_s": 60.4,
+      "acked_before": 3,
+      "acked_after_fault": 0,
+      "interrupted": {
+        "present": 0,
+        "absent": 1
+      },
+      "items": 2014
+    },
+    {
+      "kind": "freeze",
+      "from": "a",
+      "offline": [],
+      "at": "2027-01-02T17:28:47.037Z",
+      "outcome": "FAIL",
+      "to": "c",
+      "epoch": 40,
+      "claimed_s": 46.5,
+      "active_s": 186.8,
+      "entry_down_s": 0.2,
+      "entry_up_s": 187.4,
+      "usable_s": 280.7,
+      "acked_before": 3,
+      "acked_after_fault": 0,
+      "interrupted": {
+        "present": 1,
+        "absent": 0
+      },
+      "items": 2019,
+      "after_thaw": {
+        "codes": [
+          "503"
+        ],
+        "asked": 21,
+        "rest": "0 active running active running",
+        "epoch_kept": true,
+        "seq_kept": true
+      }
+    },
+    {
+      "kind": "freeze",
+      "from": "c",
+      "offline": [],
+      "at": "2027-01-02T17:34:56.382Z",
+      "outcome": "PASS",
+      "to": "a",
+      "epoch": 41,
+      "claimed_s": 20.1,
+      "active_s": 43.5,
+      "entry_down_s": 0.4,
+      "entry_up_s": 43.9,
+      "usable_s": 57.5,
+      "acked_before": 3,
+      "acked_after_fault": 0,
+      "interrupted": {
+        "present": 0,
+        "absent": 1
+      },
+      "items": 2023,
+      "after_thaw": {
+        "codes": [
+          "503"
+        ],
+        "asked": 21,
+        "rest": "0 active running active running",
+        "epoch_kept": true,
+        "seq_kept": true
+      }
+    },
+    {
+      "kind": "kill",
+      "from": "a",
+      "offline": [],
+      "at": "2027-01-02T17:37:02.347Z",
+      "outcome": "FAIL",
+      "to": "b",
+      "epoch": 42,
+      "claimed_s": 43.5,
+      "active_s": 225.5,
+      "entry_down_s": 1.2,
+      "entry_up_s": 227.2,
+      "usable_s": 333.1,
+      "acked_before": 3,
+      "acked_after_fault": 0,
+      "interrupted": {
+        "present": 0,
+        "absent": 1
+      },
+      "items": 2027
+    },
+    {
+      "kind": "kill",
+      "from": "b",
+      "offline": [],
+      "at": "2027-01-02T17:44:00.954Z",
+      "outcome": "PASS",
+      "to": "a",
+      "epoch": 43,
+      "claimed_s": 20,
+      "active_s": 43.4,
+      "entry_down_s": 1.6,
+      "entry_up_s": 43.7,
+      "usable_s": 58.3,
+      "acked_before": 3,
+      "acked_after_fault": 0,
+      "interrupted": {
+        "present": 0,
+        "absent": 1
+      },
+      "items": 2031
+    }
+  ]
+}
