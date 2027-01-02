@@ -23,7 +23,8 @@ fi
 mapfile -t added < <(grep . "$etc/installed-by-lab" || true)
 if [ "${#added[@]}" -gt 0 ]; then
   # Would removing them take along something that the lab did not add?
-  others=$(apt-get -s purge "${added[@]}" | awk '/^(Remv|Purg) /{print $2}' | grep -vxF -f <(printf '%s\n' "${added[@]}") || true)
+  plan=$(apt-get -s purge "${added[@]}") # on its own, so that a failure stops here
+  others=$(awk '/^(Remv|Purg) /{print $2}' <<<"$plan" | grep -vxF -f <(printf '%s\n' "${added[@]}") || true)
   if [ -n "$others" ]; then
     echo "keeping the added packages, because these now need them:" $others
   else

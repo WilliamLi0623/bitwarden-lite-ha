@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, gateway-prototype]
-    paths: [edge/**, internal/**, cmd/**, go.mod, go.sum, tools/m0/auto*, tools/m0/result.mjs, tools/m0/client.mjs, tools/m0/official-*.mjs, tools/m0/lite.sh, .github/workflows/m0-auto-takeover.yml]
+    paths: [edge/**, internal/**, cmd/**, go.mod, go.sum, tools/m0/auto*, tools/m0/result.mjs, tools/m0/client.mjs, tools/m0/official-*.mjs, tools/m0/official/**, tools/m0/lite.sh, .github/workflows/m0-auto-takeover.yml]
 
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
       - run: mkdir -p "$WORK" && go build -o "$WORK/gateway-lab" ./cmd/gateway-lab && npm ci --no-audit --no-fund --prefix edge && docker pull -q "$LITE_IMAGE"
       - name: Install the official CLI and the browser driver
         run: |
-          npm install --silent --no-audit --no-fund --prefix "$WORK/node" @bitwarden/cli@2026.11.2 playwright-core@1.66.1
+          mkdir -p "$WORK/node" && cp tools/m0/official/package*.json "$WORK/node/" && npm ci --silent --no-audit --no-fund --prefix "$WORK/node"
           echo "BW=$WORK/node/node_modules/.bin/bw" >> "$GITHUB_ENV"
       - run: bash tools/m0/auto.sh ${{ matrix.kinds }} "$WORK/auto.json"
         env: { ITEMS: 2000 }

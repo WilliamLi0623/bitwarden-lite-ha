@@ -273,14 +273,22 @@ async function bench(path, outPath) {
 
 async function verifyFails(path) {
   const ledger = JSON.parse(fs.readFileSync(path, 'utf8'));
-  try {
-    await login(ledger);
-  } catch (error) {
-    if (!(error instanceof HttpError)) throw error;
-    console.log(`login refused as expected with HTTP ${error.status}`);
-    return;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await login(ledger);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      // From the proxy in front of Lite, so nothing was refused yet.
+      if ([502, 503, 504].includes(error.status)) {
+        if (attempt === 15) throw error;
+        await sleep(2000);
+        continue;
+      }
+      console.log(`login refused as expected with HTTP ${error.status}`);
+      return;
+    }
+    throw new Error('login succeeded without the original key ring');
   }
-  throw new Error('login succeeded without the original key ring');
 }
 
 function tableHashes(db) {

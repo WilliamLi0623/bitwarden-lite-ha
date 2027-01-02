@@ -96,6 +96,13 @@ keys)
     [ -e "$work/keys/$node.key" ] || "$work/lab.exe" keygen -identity "$work/keys/$node.key" -recipients "$work/keys/recipients"
   done
   for node in admin monitor $nodes; do hex_key "$work/keys/$node.token"; done
+  # The "Lab seed" workflow encrypts its result to this one.
+  for file in seed.key:seed.crt seed.crt:seed.key; do # never replace half of a pair
+    [ ! -e "$work/keys/${file%:*}" ] || [ -e "$work/keys/${file#*:}" ] || {
+      echo "$work/keys has ${file%:*} but not ${file#*:}; restore it, or remove both" >&2; exit 1; }
+  done
+  [ -e "$work/keys/seed.crt" ] || (umask 077; MSYS2_ARG_CONV_EXCL=/CN= openssl req -x509 -newkey rsa:3072 -nodes -days 3650 \
+    -subj /CN=bwha-lab-seed -keyout "$work/keys/seed.key" -out "$work/keys/seed.crt" 2>/dev/null)
   for node in $nodes; do hex_key "$work/keys/$node.entry"; done
   tokens='' entries='' origins=''
   for node in admin monitor $nodes; do tokens+="\"lab/$node\":\"$(digest "$work/keys/$node.token")\","; done
@@ -168,9 +175,12 @@ seed)
   rm -rf "$work/seed"; (umask 077; mkdir "$work/seed")
   trap 'rm -rf "$work/seed"' EXIT
   run=$(cd "$root" && gh run list -w lab-seed.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-  [ -n "$run" ] || { echo 'no successful lab-seed.yml run found; trigger Lab seed first' >&2; exit 1; }
+  [ -n "$run" ] || { echo 'no successful lab-seed.yml run found; start one with:' >&2
+    echo '  gh workflow run lab-seed.yml -f certificate="$(base64 <runs/lab/keys/seed.crt | tr -d "\n")"' >&2; exit 1; }
   (cd "$root" && gh run download "$run" -n lab-seed -D "$work/seed") || {
     echo "could not download lab-seed artifact from run $run (artifacts expire after 1 day; re-run Lab seed)" >&2; exit 1; }
+  openssl cms -decrypt -binary -inform DER -in "$work/seed/seed.cms" -inkey "$work/keys/seed.key" -recip "$work/keys/seed.crt" |
+    tar -C "$work/seed" -xf - || { echo "run $run was not encrypted to runs/lab/keys/seed.crt; start a new Lab seed with it" >&2; exit 1; }
   mkdir "$work/seed/config"; tar -C "$work/seed/config" -xzf "$work/seed/config.tar.gz"
   mv "$work/seed/ledger.json" "$work/ledger.json"
   "$work/lab.exe" init -edge "https://$COORDINATOR_HOST" -token "$work/keys/admin.token" \

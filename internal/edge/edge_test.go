@@ -484,6 +484,34 @@ func TestFailedCandidateCanStepAside(t *testing.T) {
 	}
 }
 
+// The cluster is created, but the answer never arrives.
+func TestInitSurvivesALostReply(t *testing.T) {
+	if simulator == "" {
+		t.Skip("run npm ci in edge first")
+	}
+	t.Parallel()
+	c := &cluster{t, simulator, fmt.Sprintf("t%d", nextTenant.Add(1))}
+	admin := c.node("admin")
+	lost := false
+	admin.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		reply, err := http.DefaultTransport.RoundTrip(r)
+		if err == nil && r.URL.Path == "/v1/init" && !lost {
+			lost = true
+			reply.Body.Close()
+			return nil, errors.New("reply lost")
+		}
+		return reply, err
+	})
+	data := []byte("first")
+	if err := admin.Init(t.Context(), version("first", "", "initial/first", data), data); err != nil || !lost {
+		t.Fatalf("lost %v, got %v", lost, err)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestAccess(t *testing.T) {
 	c := newCluster(t)
 	data := []byte("again")

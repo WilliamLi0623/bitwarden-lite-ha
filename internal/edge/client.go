@@ -203,7 +203,16 @@ func (c *Client) Init(ctx context.Context, first coordinator.Version, data []byt
 	if err := c.put(ctx, first.Key, data, url.Values{}); err != nil {
 		return err
 	}
-	return c.post("/v1/init", first, nil)
+	err := c.post("/v1/init", first, nil)
+	if errors.Is(err, coordinator.ErrInitialized) {
+		// Perhaps by this very call, if the answer to an earlier attempt was lost.
+		made := first
+		made.Seq, made.Epoch, made.Parent = 1, 0, ""
+		if s, statusErr := c.Status(); statusErr == nil && s.Head == made {
+			return nil
+		}
+	}
+	return err
 }
 
 // Unblock needs the admin token.

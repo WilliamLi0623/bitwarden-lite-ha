@@ -83,8 +83,9 @@ async function until(what, seconds, probe) {
 
 // One new session writes a probe; a second new session must read it back.
 async function usable(until_) {
-  const probe = newItem('probe');
   for (;;) {
+    // A new name each time: the last attempt may have been saved after all.
+    const probe = newItem('probe');
     try {
       const session = await login(ledger);
       const { userKey } = await sync(session);
@@ -200,13 +201,22 @@ try {
       const seq = (await status()).head.seq;
       docker('unpause', container(old));
       running[old].kill('SIGCONT');
+      let refused = 0, readsRefused = 0;
       for (let i = 0; i < 20; i++) {
         const reply = await fetch(`${gatewayOf(old)}/api/ciphers`, { method: 'POST', body: '{}',
           headers: { 'Content-Type': 'application/json', ...signed(old, before.epoch, 'POST', '/api/ciphers') } }).catch(() => undefined);
         // Lite itself would answer 401 here, so anything but 503 means it was reached.
         if (reply && reply.status !== 503) throw new Error(`the frozen node answered ${reply.status} after waking up`);
+        if (reply) refused++;
+        // Writes ask the coordinator first, so only a read shows that the node
+        // itself knows its lease is over. Lite would answer this one with 200.
+        const read = await fetch(`${gatewayOf(old)}/api/config`,
+          { headers: signed(old, before.epoch, 'GET', '/api/config') }).catch(() => undefined);
+        if (read && read.status !== 503) throw new Error(`the frozen node answered a read with ${read.status} after waking up`);
+        if (read) readsRefused++;
         await sleep(100);
       }
+      if (!refused || !readsRefused) throw new Error('the frozen node never answered, so nothing shows that it refuses');
       const now = await status();
       if (now.epoch !== after.epoch || now.head.seq !== seq) throw new Error('the frozen node changed the cluster');
       await until('the old node to drop its vault', 30, async () => !fs.readdirSync(`${WORK}/node-${old}`).length);

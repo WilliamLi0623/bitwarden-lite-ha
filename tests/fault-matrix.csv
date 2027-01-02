@@ -1,10 +1,10 @@
 id,priority,group,title,expected,takeover,min_rounds_per_direction,status,basis
-F01,P0,AUTO,已预留，尚未执行业务,保持旧版，清理预留,yes,10,PASS,plan
-F02,P0,AUTO,SQLite 本地提交后,未发布数据不出现在新主,yes,10,PASS,plan
-F03,P0,AUTO,生成一致快照后,旧卷不成为恢复依据,yes,10,PASS,plan
-F04,P0,AUTO,R2 只写入部分依赖,忽略孤儿对象,yes,10,PASS,plan
-F05,P0,AUTO,清单已上传，尚未发布,延迟发布在升代后被拒绝,yes,10,PASS,plan
-F06,P0,AUTO,DO 已发布，用户回包丢失,该变更必须恢复,yes,10,PASS,plan
+F01,P0,AUTO,已预留，尚未执行业务,保持旧版，清理预留,yes,10,INVALID,plan
+F02,P0,AUTO,SQLite 本地提交后,未发布数据不出现在新主,yes,10,INVALID,plan
+F03,P0,AUTO,生成一致快照后,旧卷不成为恢复依据,yes,10,INVALID,plan
+F04,P0,AUTO,R2 只写入部分依赖,忽略孤儿对象,yes,10,INVALID,plan
+F05,P0,AUTO,清单已上传，尚未发布,延迟发布在升代后被拒绝,yes,10,INVALID,plan
+F06,P0,AUTO,DO 已发布，用户回包丢失,该变更必须恢复,yes,10,INVALID,plan
 F07,P0,AUTO,独立客户端已持久记录 ACK,新会话与独立冷恢复都能解密读回,yes,10,BLOCKED,plan
 F08,P0,AUTO,发布与接管交错,迟到成功只对应已发布祖先，旧主不能新发版,yes,10,NOT_RUN,plan
 F09,P0,AUTO,暂停旧主超过两倍租约再恢复,旧任期续约和发布均被拒绝,yes,3,NOT_RUN,plan

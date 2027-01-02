@@ -12,18 +12,17 @@ const MARK = "X-Bwha-Epoch";
 const cluster = (env: Env) =>
   env.CLUSTER.get(env.CLUSTER.idFromName(env.CLUSTER_NAME)) as unknown as EntryApi;
 
-let cached: { at: number; route: Promise<Route> } | undefined;
+// Only the finished answer: a promise belongs to the request that started it.
+let cached: { at: number; route: Route } | undefined;
 
 /** The current owner, at most a second old. A stale answer is harmless: a node
  *  that lost its lease refuses the request itself. */
-function currentRoute(env: Env): Promise<Route> {
-  const now = Date.now();
-  if (!cached || now - cached.at >= ROUTE_AGE_MS) {
-    const entry = { at: now, route: cluster(env).route() };
-    entry.route.catch(() => { if (cached === entry) cached = undefined; });
-    cached = entry;
-  }
-  return cached.route;
+async function currentRoute(env: Env): Promise<Route> {
+  const at = Date.now();
+  if (cached && at - cached.at < ROUTE_AGE_MS) return cached.route;
+  const route = await cluster(env).route();
+  if (!cached || cached.at < at) cached = { at, route };
+  return route;
 }
 
 /** Never 401 or 403: official clients sign the user out on either. */
@@ -73,7 +72,7 @@ async function reachable(env: Env, node: string): Promise<boolean> {
   if (!origin) return false;
   try {
     const headers = await headersFor(env, new Headers(), node, 0, "GET", HEALTH, "");
-    const reply = await fetch(origin + HEALTH, { headers, redirect: "manual", signal: AbortSignal.timeout(PROBE_LIMIT_MS) });
+    const reply = await fetch(origin + HEALTH, { headers, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(PROBE_LIMIT_MS) });
     await reply.body?.cancel();
     return reply.headers.has(MARK);
   } catch {
@@ -141,6 +140,7 @@ export default {
       await scheduler.wait(2000);
       while (!finished) {
         const now = await currentRoute(env).catch(() => route);
+        if (finished) return; // the answer is on its way: do not cut it off
         if (now.owner !== route.owner || now.epoch !== route.epoch || Date.now() > limit) return abort.abort();
         await scheduler.wait(1000);
       }
@@ -148,8 +148,10 @@ export default {
     ctx.waitUntil(watch());
 
     try {
+      // Not from the cache: anyone can ask the origin's own hostname for a file
+      // and so decide what the cache holds.
       const reply = await fetch(origin + target, {
-        method: request.method, headers, body: bodiless ? null : request.body, redirect: "manual", signal: abort.signal,
+        method: request.method, headers, body: bodiless ? null : request.body, redirect: "manual", cache: "no-store", signal: abort.signal,
       });
       if (!reply.headers.has(MARK)) {
         // Something between us and the gateway answered, for example a tunnel

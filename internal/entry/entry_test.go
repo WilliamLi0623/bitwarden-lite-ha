@@ -42,6 +42,7 @@ func TestGuard(t *testing.T) {
 		"node is on standby":   {signature(testKey, 0, soon, "", "GET", "/"), "GET", "/", 0, 503, true},
 		"health of a standby":  {signature(testKey, 0, soon, "", "GET", healthPath), "GET", healthPath, 0, 204, true},
 		"unsigned health":      {"", "GET", healthPath, 3, 404, false},
+		"health, encoded":      {signature(testKey, 3, soon, "", "GET", "/%2ebwha/health"), "GET", "/%2ebwha/health", 3, 200, true},
 	}
 	for name, c := range cases {
 		reached := false
@@ -54,6 +55,9 @@ func TestGuard(t *testing.T) {
 		guard.ServeHTTP(w, r)
 		if w.Code != c.status || (w.Header().Get(markHeader) != "") != c.marked || reached != (c.status == 200) {
 			t.Errorf("%s: status %d, mark %q, reached %v", name, w.Code, w.Header().Get(markHeader), reached)
+		}
+		if w.Code == 404 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: the refusal could be cached", name)
 		}
 	}
 }

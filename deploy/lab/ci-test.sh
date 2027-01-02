@@ -49,6 +49,10 @@ cp "$WORK/keys/recipients" "$here/node-install.sh" "$WORK/stage/"
 printf '%s\n' BW_DOMAIN=localhost BW_INSTALLATION_ID=11111111-1111-4111-8111-111111111111 \
   BW_INSTALLATION_KEY=synthetic globalSettings__pushRelayBaseUri= >"$WORK/stage/lite.env"
 printf '%s\n' NODE=a EDGE_URL=$edge "LITE_IMAGE=$LITE_IMAGE" NO_TUNNEL=1 YIELD=0 >"$WORK/stage/node.env"
+sudo useradd --system bwha-lab
+sudo bash "$WORK/stage/node-install.sh" && die 'an existing account was taken over'
+sudo test ! -e /etc/bwha-lab || die 'the refused installation left files'
+sudo userdel bwha-lab
 sudo bash "$WORK/stage/node-install.sh"
 wait_active 1
 grep -q -- -yield /etc/systemd/system/bwha-lab-agent.service && die 'the node yields without being told to'

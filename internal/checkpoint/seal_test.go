@@ -86,6 +86,21 @@ func TestEitherKeyOpensTheBundle(t *testing.T) {
 		if err := got.WriteDir(dir); err == nil {
 			t.Fatal("restored over an existing directory")
 		}
+		if _, err := os.Stat(filepath.Join(dir, database)); err != nil {
+			t.Fatalf("the refused restore touched the existing directory: %v", err)
+		}
+	}
+}
+
+func TestFailedRestoreLeavesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "x")
+	// The second name needs a directory where the first one put a file.
+	b := Bundle{files: map[string][]byte{"a": []byte("secret"), "a/b": nil}}
+	if err := b.WriteDir(dir); err == nil {
+		t.Fatal("an impossible bundle was restored")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("decrypted files were left behind: %v", err)
 	}
 }
 
