@@ -16,7 +16,7 @@
     "each_s": 180,
     "p95_s": 120
   },
-  "clock": "seconds since the fault command was sent; usable_s ends when a new session has written an item and another new session has read it back",
+  "clock": "seconds on the control machine since the fault command was sent, slightly before it took effect; usable_s ends when a new session has written an item and another new session has read it back",
   "outcome": "FAIL",
   "samples": [
     {
@@ -187,5 +187,248 @@
       },
       "items": 2031
     }
-  ]
+  ],
+  "ledger": {
+    "note": "Items written during the test, as SHA-256 of the name and of name, user name and password. Every round compared the whole vault with the ledger; the last read, by the official CLI, matched all 2031 items.",
+    "items": [
+      {
+        "item": "d1eb31998c6bc73094b3124e476d8098ac6585feb1f771e96f0b0bbb12fd3fe5",
+        "kind": "before or during the fault",
+        "round": 1,
+        "content": "9434d071bd48113d503d796023fba174dc589dbc01cf7a8175ed143e58e46812",
+        "outcome": "present"
+      },
+      {
+        "item": "412aef613ecad4d1229fa12dd20bfca1a64641bcba7d7c615e16af5328f18080",
+        "kind": "before or during the fault",
+        "round": 1,
+        "content": "8a8eccc5237d4cf71b1286a4dc43820395415d2aba2275e352580eb27d9f57b1",
+        "outcome": "present"
+      },
+      {
+        "item": "122e78270aac2da4315026ba2023407281dc6e4092eb221807491a5e059bcf0d",
+        "kind": "before or during the fault",
+        "round": 1,
+        "content": "c1416a04d8231110c37c9e7c14730100bd7858823edf8e2f39c0fa2572ef8d49",
+        "outcome": "present"
+      },
+      {
+        "item": "be976a79a17e24a510b09f2cae2161c9335383f905445f85595698b0776f65a5",
+        "kind": "after the takeover",
+        "content": "43999e4d3a9ad4f60e357db6714f5c1e126e7252dba4ea1adb1b720075fd10c8",
+        "outcome": "present"
+      },
+      {
+        "item": "f5a0f8559a382e7beeac76b38aa1d73c8130dcdbeffb14e81c833601498ea482",
+        "kind": "before or during the fault",
+        "round": 2,
+        "content": "40c0c5961ce3c41e9773fb9471af4a6dd34f02374872250cd065ec41bcd02594",
+        "outcome": "present"
+      },
+      {
+        "item": "6041c1bbc1f8080223925a927e0a51e1141209305318d43a549519fc69562e67",
+        "kind": "before or during the fault",
+        "round": 2,
+        "content": "33d2c7f31a8b4f33ee56bb84e1c82413fd7dc684fff54e72542e620799645b17",
+        "outcome": "present"
+      },
+      {
+        "item": "c53e070977aa66160d20283f8a2246de04ea8a6055c55719544ec75914c6cf98",
+        "kind": "before or during the fault",
+        "round": 2,
+        "content": "38a588eb440f655375ed7aad291cd10da2bb8e5f7f90bd01a796a64d33d7e76b",
+        "outcome": "present"
+      },
+      {
+        "item": "15fe0c254d3135b36417b8738206d23b80bd9907baf453d39bb24d346a1b4d96",
+        "kind": "after the takeover",
+        "content": "492b2e055dfdfa9e4bda30c136413562c6e90249f6f84d57fff30c7109e1307a",
+        "outcome": "present"
+      },
+      {
+        "item": "f3a8925e76ea2b9c35e8d861a7823937ab6dbba88a39bebdc1207ba9aa84fb22",
+        "kind": "before or during the fault",
+        "round": 3,
+        "content": "371f31777c97dcaaf7100ecc65f31a013acf4fd92a8e9d847d24b3efff997045",
+        "outcome": "present"
+      },
+      {
+        "item": "9c6fe723dd29719ec9f2bcfe171f218d400e717ec528016e863266b7c98867d6",
+        "kind": "before or during the fault",
+        "round": 3,
+        "content": "9177b28a843136c51b748e0cc4475136e83cd19c1ed0c47c7a9608e7b206a3c5",
+        "outcome": "present"
+      },
+      {
+        "item": "7baed004f75430cc9da80028257e13d79800eb6fec6fd3fa40ba3bddb9ac6389",
+        "kind": "before or during the fault",
+        "round": 3,
+        "content": "6c902defc0d33340bcece042d46162237736007b1a4f35a3d35f0a26fdeeb7f8",
+        "outcome": "present"
+      },
+      {
+        "item": "87e33b56f3d792c8412e221f260d394848355f62443ffe4067d6013e3192cde9",
+        "kind": "after the takeover",
+        "content": "f59700395b1e2cf1d07eead9f77e92ca8585d3dd236dbe84cec49416b2c0b23f",
+        "outcome": "present"
+      },
+      {
+        "item": "bb76f6cb2e29ca0dcef149052309b58bf2a149f42470046672c8e3b7ca727d34",
+        "kind": "before or during the fault",
+        "round": 4,
+        "content": "33cba026803314ef9cfa08d535929079dac41af9b20710faaaeedc6f3fe25ad8",
+        "outcome": "present"
+      },
+      {
+        "item": "0300b8467c60955f66bdceaeeb4875355c72241dcd827c6b8e2c732914ac3244",
+        "kind": "before or during the fault",
+        "round": 4,
+        "content": "324767c8a135b316b6b84c32c89b5e9fc656e6750b562cebbd5953b54ab39868",
+        "outcome": "present"
+      },
+      {
+        "item": "a540e8b20486d142c866488e386554925db83300a2ef4d6297409c45cc7f0c63",
+        "kind": "before or during the fault",
+        "round": 4,
+        "content": "cd59efd7c3354b4a0f20c8b7ffa85c668c524c8f80395df8ac1d10e7424c4a13",
+        "outcome": "present"
+      },
+      {
+        "item": "44278b07cdf81768bc9a941fd189f0d5dafb5ee079a6a0e863c179e9e06e5531",
+        "kind": "after the takeover",
+        "content": "67e0257ba308d747ecaedf07802af4750f70b908b8b6ab430a41838706aa0246",
+        "outcome": "present"
+      },
+      {
+        "item": "5083c9a23f3fde729820bc9b7a6d8fba4c620020e06ddfa66762d8592b2b291e",
+        "kind": "before or during the fault",
+        "round": 4,
+        "content": "1da6d7bebd2d0c00c30eaf833fd865cefcaf54b4279dc61c75e1f3fae9d4cfb6",
+        "outcome": "present"
+      },
+      {
+        "item": "6993d206d7232021a01ccaa254cf3ac287533c23fd4ca4a3b43d9cbbd33d71f7",
+        "kind": "before or during the fault",
+        "round": 5,
+        "content": "45d8aabc3a5f4e54e88ed4d150afb8217684e9ffc85142e62eebbf6d707270e2",
+        "outcome": "present"
+      },
+      {
+        "item": "609d0438533ee77ebbec03bd4e95cdff66e72ce2a17cc004b9439f68b691eedf",
+        "kind": "before or during the fault",
+        "round": 5,
+        "content": "894045d255d0dfa07f264e367d0595d27c245e5e89f1556216c6db0aabd215b9",
+        "outcome": "present"
+      },
+      {
+        "item": "89de552b08a3e0dcb7a6be3f5a2613fedf4ee7b429d3a72aee3c1b21852066b5",
+        "kind": "before or during the fault",
+        "round": 5,
+        "content": "18fe18536b57930195371f40c8ac7aca68ff9437ef393365470cc20e68d472d1",
+        "outcome": "present"
+      },
+      {
+        "item": "37f9bccc7ae5e1f298836f30d096f6df89ca8aed60ac136d74cd8d8441cb3db3",
+        "kind": "after the takeover",
+        "content": "7d6db09d9c102763b2ee4cc4b53dc3ef8142d408c79c8f45ad0b042a12690a0f",
+        "outcome": "present"
+      },
+      {
+        "item": "6d75dcb57bf0f18bf23eb2ec9ef92edec7f71523e2390edc007a536e3eb588e5",
+        "kind": "before or during the fault",
+        "round": 6,
+        "content": "a71fe171428e2612846d4ef7da01304f146f8b4dcc702b15e56bc0dc618713f5",
+        "outcome": "present"
+      },
+      {
+        "item": "3912b31dc99a76164e81165d656500fb15be39758b8977884e5436f9e9ba21e8",
+        "kind": "before or during the fault",
+        "round": 6,
+        "content": "8e55ba72f6179f7e328812b030a5d167094cf8ae9a872e93038894f36db131f9",
+        "outcome": "present"
+      },
+      {
+        "item": "fac4f058f384065bef1ab12cddf13382215600252c0e22f348f445b39b2311c3",
+        "kind": "before or during the fault",
+        "round": 6,
+        "content": "d84b5819d1003ae2ff77e6bd81140b568f8f1ef3261dfbbc9e021cbdfae22c46",
+        "outcome": "present"
+      },
+      {
+        "item": "a71c2d3266ebdfd8d1a398599a9fc9ac4be2e781b6c4566566f6abe20a0c9328",
+        "kind": "after the takeover",
+        "content": "fb6acce4be333e8562e673634799e4c0576b465527656640a6c3752ecb50b6f1",
+        "outcome": "present"
+      },
+      {
+        "item": "3f46b4117d717521072493770942ad343141829fbc94fac65615045204480549",
+        "kind": "before or during the fault",
+        "round": 7,
+        "content": "bf11c8d5b45a3ad930f5fffa100c5035101e75381d68f0a36bf3656a88f9ae0d",
+        "outcome": "present"
+      },
+      {
+        "item": "51e7529adb6032050516b3ad2e53df1e47e51f4509a4b04dc121d79113ffb9f5",
+        "kind": "before or during the fault",
+        "round": 7,
+        "content": "0d8df60e9be45a2a0e482818e7080e03ff78d1dbe0ad8cc480d2f4aa0d8fcd5d",
+        "outcome": "present"
+      },
+      {
+        "item": "4e61c82dc2c76a1d4c9fb37fb78aadc397572ea5dd2f1c95f279ec2c60bd47f6",
+        "kind": "before or during the fault",
+        "round": 7,
+        "content": "7ae28d75e8d1a5e7e8657929ad330676154369a5287f707a2682df247a9e5eaa",
+        "outcome": "present"
+      },
+      {
+        "item": "06e08d7a4fd3a5e645549a82f030ae27c775c8acc1b359778f8e1968249539a8",
+        "kind": "after the takeover",
+        "content": "6139a166489341335a19cc7f0a4c06b432612a958344b5a7de3239d9659b154f",
+        "outcome": "present"
+      },
+      {
+        "item": "56d68d209b075f055f86f01ef9a9faee4acb58368db2262cd46c8d6f40c23665",
+        "kind": "before or during the fault",
+        "round": 1,
+        "content": "bf2277cf6c52cf29d046c5d29c021ab47a5113ed7424533ca1f02d203c5ecb90",
+        "outcome": "unknown, absent"
+      },
+      {
+        "item": "90a15cb5ba59ae6012870b16ff14db9994618edc0be15812282dfde1baa39f56",
+        "kind": "before or during the fault",
+        "round": 2,
+        "content": "4151db0e5b0cd94b334ebe07031666c9abbb2800c5476323e5c16c1ad5ac050c",
+        "outcome": "unknown, absent"
+      },
+      {
+        "item": "c5a0ea10dfa9cf6f4b54640f73815094fe1a3a739af0453c01016955539ecb85",
+        "kind": "before or during the fault",
+        "round": 3,
+        "content": "b007064616558c033fee060b05080f2e872f9ab6997b6142b414b396191ca73a",
+        "outcome": "unknown, absent"
+      },
+      {
+        "item": "22907c6851c76c9e7635a803a0bbeb4c55d7c936b104d6a5e1c5454680810897",
+        "kind": "before or during the fault",
+        "round": 5,
+        "content": "631172707829a1202104e08a0954204ac4b5462dbf130366bbb172c09d8f4ee4",
+        "outcome": "unknown, absent"
+      },
+      {
+        "item": "d5c8ec184883ec27b23339d8b2d58daabcaa447a462fc927e945d99b0562534a",
+        "kind": "before or during the fault",
+        "round": 6,
+        "content": "877d57c11f5fad95378db00424ff4536eebb4b1963bb76abbaffde6f3c910695",
+        "outcome": "unknown, absent"
+      },
+      {
+        "item": "faf9cb24a04d81c71a06fc57d8e7e0b64a67973ca9a547ecfd786a1646ae821f",
+        "kind": "before or during the fault",
+        "round": 7,
+        "content": "2ba8f79ebd7f5d22535b483dd9f94bdfd1ff2ee23a269312f7f8be4f5367066f",
+        "outcome": "unknown, absent"
+      }
+    ]
+  }
 }
